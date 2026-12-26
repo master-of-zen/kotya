@@ -31,12 +31,12 @@ Preferences live in `$XDG_CONFIG_HOME/kotya/settings.json`, normally `~/.config/
 
 Choose **Pull** or **Chase** under **Movement**. Pull keeps Kotya close on a short, springy trail. In Chase, Kotya runs toward the pointer at his own pace and keeps going after you stop moving the mouse. If you click while he's still running, he taps when he catches up.
 
-**Cursor gap** sets how much space to leave in front of his paws, relative to his size. It starts at 18%. Both movement modes work with the normal arrow or the gold dot. The desktop app remembers your choices.
+**Cursor gap** sets how much space to leave in front of his paws, relative to his size. The default of 4% puts the dot within a short tap. With a wider gap, Kotya keeps the same short stroke and a gold ripple marks the click. Both movement modes work with the normal arrow or the gold dot. The desktop app remembers your choices.
 
 | Gesture | Cat reaction |
 | --- | --- |
 | Move slowly or quickly | Walk or run in Pull mode, always run in Chase mode |
-| Left or right click | Reach forward to tap the pointer with the matching paw. Hold to keep the paw down. |
+| Left or right click | Tap forward with the matching paw while his body stays still. Hold to keep the paw down. |
 | Middle click | Raise both paws |
 | Drag with the left button | Carry a ball of yarn |
 | Scroll | Roll with the wheel |

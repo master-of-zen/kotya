@@ -188,12 +188,16 @@ pub struct Settings {
     pub sleep_after: f64,
     pub enabled: bool,
 }
+impl Settings {
+    pub const MIN_GAP: f64 = 4.;
+    pub const MAX_GAP: f64 = 40.;
+}
 impl Default for Settings {
     fn default() -> Self {
         Self {
             coat: Coat::Midnight,
             movement: Movement::default(),
-            gap: 18.,
+            gap: Self::MIN_GAP,
             size: 56.,
             replace: true,
             sound: false,
@@ -209,8 +213,8 @@ pub fn smooth(t: f64) -> f64 {
     x * x * (3. - 2. * x)
 }
 
-// Hold at the end of contact, so a short click and a long press share the
-// same approach and return. A release before contact still plays the tap.
+// The renderer and movement tracker share the first and last contact frames.
+pub const PAW_CONTACT: f64 = 0.31;
 pub const PAW_HOLD: f64 = 0.56;
 
 /// Detect direction reversals over a short series of substantial strokes.
@@ -258,6 +262,8 @@ impl Shake {
 pub struct Track {
     pub input: Sample,
     pub position: Pt,
+    // The desktop and playground each remember the side of the last rendered frame.
+    pub left_of_pointer: std::cell::Cell<bool>,
     pub ready: bool,
     last_frame: f64,
     last_action: f64,
@@ -269,12 +275,14 @@ pub struct Track {
     dragging: bool,
     shake: Shake,
     reaction: Option<(Action, f64)>,
+    tap_landed: bool,
     reverse: bool,
     pub sound: Option<Action>,
 }
 impl Track {
     pub fn play(&mut self, action: Action, now: f64) {
         self.reaction = Some((action, now));
+        self.tap_landed = false;
         self.last_action = now;
         if !action.is_tap() {
             self.still_since = now;
@@ -300,7 +308,8 @@ impl Track {
             };
         } else if d.norm() > 0.01 {
             self.still_since = now;
-            if now - self.last_action > sleep_after && pressed == 0 {
+            if now - self.last_action > sleep_after && self.input.buttons == 0 && input.buttons == 0
+            {
                 self.play(Action::Wake, now);
             }
             if input.buttons == 0
@@ -320,16 +329,20 @@ impl Track {
         {
             *start = start.max(now - PAW_HOLD * a.duration());
         }
-        if pressed != 0 {
-            self.down = input.point;
-            self.play(
-                match input.buttons {
-                    1 => Action::Left,
-                    2 => Action::Right,
-                    _ => Action::Both,
-                },
-                now,
-            );
+        if input.buttons != 0 && input.buttons != self.input.buttons {
+            let action = match input.buttons {
+                1 => Action::Left,
+                2 => Action::Right,
+                _ => Action::Both,
+            };
+            if pressed != 0 {
+                self.down = input.point;
+                self.play(action, now);
+            } else if action.is_tap() && matches!(self.reaction, Some((Action::Both, _))) {
+                // Rest the remaining paw without playing another click.
+                self.reaction = Some((action, now - PAW_HOLD * action.duration()));
+                self.tap_landed = true;
+            }
         }
         if input.buttons & 1 == 0 {
             self.dragging = false;
@@ -408,8 +421,13 @@ impl Track {
         }
         if let Some((action, t)) = self.reaction {
             if chasing && action.is_tap() && self.position != self.input.point {
-                // Keep even a very short click until the paw is in reach.
-                self.reaction = Some((action, now));
+                // Carry pending clicks to the destination, but never replay
+                // a tap that already landed before the pointer moved.
+                if !self.tap_landed {
+                    self.reaction = Some((action, now));
+                } else if self.input.buttons == 0 {
+                    self.reaction = None;
+                }
                 return Pose::new(Run, self.stride, self.yaw);
             }
             let mut phase = (now - t) / action.duration();
@@ -418,6 +436,7 @@ impl Track {
             }
             if phase < 1. {
                 if action.is_tap() {
+                    self.tap_landed = phase >= PAW_CONTACT;
                     return rest.tap(action, phase);
                 }
                 let mut pose = Pose::new(
@@ -697,6 +716,77 @@ mod tests {
             assert_eq!(track.position, track.input.point);
             assert_eq!(tap.action, action);
             assert!(tap.phase < PAW_HOLD);
+        }
+    }
+
+    #[test]
+    fn moving_after_contact_does_not_trigger_another_chase_tap() {
+        let s = Settings {
+            movement: Movement::Chase,
+            ..Settings::default()
+        };
+        for button in [1, 2] {
+            let mut tr = stationary();
+            tr.feed(sample(0., button), 0.01, 15.);
+            tr.feed(sample(0., 0), 0.03, 15.);
+            assert!(tr.advance(0.16, &s).action.is_tap());
+            tr.feed(sample(150., 0), 0.17, 15.);
+            assert_eq!(tr.advance(0.18, &s).action, Action::Run);
+            tr.advance(0.28, &s);
+            tr.advance(0.38, &s);
+            assert_eq!(tr.advance(0.4, &s).action, Action::Idle);
+        }
+    }
+    #[test]
+    fn chase_resumes_a_held_paw_and_queues_the_next_click() {
+        let s = Settings {
+            movement: Movement::Chase,
+            ..Settings::default()
+        };
+        let mut tr = stationary();
+        tr.feed(sample(0., 2), 0.01, 15.);
+        assert_eq!(tr.advance(0.3, &s).phase, PAW_HOLD);
+        tr.feed(sample(80., 2), 0.31, 15.);
+        assert_eq!(tr.advance(0.32, &s).action, Action::Run);
+        let hold = tr.advance(0.42, &s);
+        assert_eq!((hold.action, hold.phase), (Action::Right, PAW_HOLD));
+        tr.feed(sample(80., 0), 0.43, 15.);
+        assert!(tr.advance(0.46, &s).phase > PAW_HOLD);
+        tr.feed(sample(160., 1), 0.47, 15.);
+        tr.feed(sample(160., 0), 0.48, 15.);
+        assert_eq!(tr.advance(0.49, &s).action, Action::Run);
+        let next = tr.advance(0.58, &s);
+        assert_eq!(next.action, Action::Left);
+        assert!(next.phase < PAW_CONTACT);
+    }
+
+    #[test]
+    fn releasing_one_button_restores_the_remaining_paw() {
+        let s = Settings::default();
+        for (button, action) in [(1, Action::Left), (2, Action::Right)] {
+            let mut tr = stationary();
+            tr.feed(sample(0., 3), 0.1, 15.);
+            assert_eq!(tr.advance(0.45, &s).action, Action::Both);
+            tr.feed(sample(0., button), 0.5, 15.);
+            let hold = tr.advance(0.9, &s);
+            assert_eq!((hold.action, hold.phase), (action, PAW_HOLD));
+            tr.feed(sample(0., 0), 1., 15.);
+            assert_eq!(tr.advance(1.05, &s).action, action);
+        }
+    }
+    #[test]
+    fn moving_during_or_releasing_a_long_press_does_not_trigger_wake() {
+        let s = Settings::default();
+        for (button, action) in [(1, Action::Left), (2, Action::Right)] {
+            for remaining in [button, 0] {
+                let mut tr = stationary();
+                tr.feed(sample(0., button), 0.1, 15.);
+                assert_eq!(tr.advance(16., &s).action, action);
+                tr.feed(sample(1., remaining), 16.01, 15.);
+                let pose = tr.advance(16.02, &s);
+                assert_eq!(pose.action, action);
+                assert_eq!(pose.phase > PAW_HOLD, remaining == 0);
+            }
         }
     }
 

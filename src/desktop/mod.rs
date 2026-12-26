@@ -91,6 +91,7 @@ impl Tile {
                 Pt(self.side.into(), self.side.into()),
                 s.size,
                 s.gap,
+                &track.left_of_pointer,
             );
             let cursor = art::Cursor {
                 point: pointer,
@@ -146,7 +147,54 @@ mod tests {
         assert!(Part::Marker.anchor(&track, &s).is_none());
     }
     #[test]
-    fn both_taps_land_on_the_pointer_even_with_lag_and_edge_clamping() {
+    fn toes_touch_the_dot_on_press_and_leave_it_clear_at_rest() {
+        let p = Pt(600., 400.);
+        for (size, scale) in [(28., 3), (56., 1), (64., 1), (112., 2)] {
+            let tile = Part::Cat.tile(p, Pt::default(), Pt(1200., 800.), size, scale);
+            // Hide the dot to inspect the pixels just under its near edge.
+            let radius = (3.4 * size / 80.).clamp(2.1, art::DOT_RADIUS);
+            let x = (tile.local.0 * scale as f64) as usize;
+            let y = ((tile.local.1 - radius) * scale as f64).floor() as usize;
+            for movement in [Movement::Pull, Movement::Chase] {
+                let s = Settings {
+                    size,
+                    movement,
+                    replace: false,
+                    ..Default::default()
+                };
+                let opacity = |track: &Track, pose| {
+                    let mut frame = tile.render(track, pose, &s);
+                    let i = y * frame.stride() as usize + x * 4;
+                    let bytes = frame.data().unwrap();
+                    u32::from_ne_bytes(bytes[i..i + 4].try_into().unwrap()) >> 24
+                };
+                for start in [0.2, 3.2] {
+                    for buttons in [1, 2] {
+                        let mut track = Track::default();
+                        let input = Sample {
+                            point: p,
+                            ..Default::default()
+                        };
+                        track.feed(input, 0., 15.);
+                        let rest = track.advance(start, &s);
+                        assert!(opacity(&track, rest) < 64);
+                        track.feed(Sample { buttons, ..input }, start, 15.);
+                        let hold = track.advance(start + 0.4, &s);
+                        assert!(
+                            opacity(&track, hold) > 160,
+                            "{size} {movement:?} {buttons} {start}"
+                        );
+                        track.feed(input, start + 0.5, 15.);
+                        let end = track.advance(start + 0.8, &s);
+                        assert!(opacity(&track, end) < 64);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ripple_and_marker_follow_the_pointer_even_with_lag_and_edge_clamping() {
         let origin = Pt(-1920., 0.);
         let screen = Pt(1920., 1080.);
         for (size, scale) in [(28., 3), (56., 1), (112., 2)] {
@@ -177,33 +225,27 @@ mod tests {
                         let data = image.data().unwrap();
                         let x = tile.local.0 as usize * scale as usize;
                         let y = tile.local.1 as usize * scale as usize;
-                        let pixel = |x: usize| {
+                        let pixel = |x: usize, y: usize| {
                             let i = y * stride + x * 4;
                             u32::from_ne_bytes(data[i..i + 4].try_into().unwrap())
                         };
-                        // Check the actual center with the dot hidden as well.
-                        // At the smallest size, the entire outer rim is antialiased.
-                        let mut bare = tile.render(
-                            &track,
-                            pose,
-                            &Settings {
-                                replace: false,
-                                ..s
-                            },
-                        );
-                        let center = y * stride + x * 4;
-                        let fur = bare.data().unwrap();
-                        assert_eq!(
-                            u32::from_ne_bytes(fur[center..center + 4].try_into().unwrap()),
-                            0xff0e0e14,
-                            "{size} {p:?} {replace} {action:?}"
-                        );
+                        // Look for the gold ring along an inward radius, clear
+                        // of both the center dot and the clipped screen edge.
+                        let reach = (size / 80.).max(0.75) * scale as f64;
+                        let ring = ((10. * reach) as usize..=(15. * reach) as usize).any(|d| {
+                            let u = if x < tile.side as usize * scale as usize / 2 {
+                                x + d
+                            } else {
+                                x - d
+                            };
+                            let [_, r, g, b] = pixel(u, y).to_be_bytes();
+                            r > 120 && r > g && g > b
+                        });
+                        assert!(ring, "{size} {p:?} {replace} {action:?}");
                         if replace {
                             // The small gold center is antialiased at 1×.
-                            let [_, r, g, b] = pixel(x).to_be_bytes();
+                            let [_, r, g, b] = pixel(x, y).to_be_bytes();
                             assert!(r > 230 && (175..215).contains(&g) && b < 85);
-                        } else {
-                            assert_eq!(pixel(x), 0xff0e0e14);
                         }
                     }
                 }

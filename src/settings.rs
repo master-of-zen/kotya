@@ -12,7 +12,7 @@ impl Settings {
             .and_then(|d| serde_json::from_slice(&d).ok())
             .unwrap_or_default();
         s.size = s.size.clamp(28., 112.);
-        s.gap = s.gap.clamp(8., 40.);
+        s.gap = s.gap.clamp(Self::MIN_GAP, Self::MAX_GAP);
         s.volume = s.volume.clamp(0., 1.);
         s.sleep_after = s.sleep_after.clamp(6., 60.);
         s

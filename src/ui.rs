@@ -19,7 +19,7 @@ pub struct Model {
     pub trigger: Option<Action>,
     pub in_stage: bool,
     track: Track,
-    stage_pose: Pose,
+    pub stage_pose: Pose,
     stage_pos: Option<Pt>,
     yarn_pos: Option<Pt>,
     action: Action,
@@ -492,11 +492,16 @@ fn settings(m: &Shared, stack: &gtk::Stack) -> (gtk::Box, gtk::Switch) {
         model.borrow_mut().settings.size = v
     }));
     let model = m.clone();
-    let gap = slider("Cursor gap", 8., 40., config.gap, "%", move |v| {
-        model.borrow_mut().settings.gap = v
-    });
+    let gap = slider(
+        "Cursor gap",
+        Settings::MIN_GAP,
+        Settings::MAX_GAP,
+        config.gap,
+        "%",
+        move |v| model.borrow_mut().settings.gap = v,
+    );
     gap.set_tooltip_text(Some(
-        "Space between Kotya and the cursor, relative to cat size",
+        "Leave a small gap for a toe tap. Wider gaps keep the same short paw stroke.",
     ));
     dimensions.append(&gap);
     panel.append(&dimensions);
@@ -657,20 +662,36 @@ fn make_stage(m: &Shared, lab: bool) -> gtk::DrawingArea {
             } else {
                 1.
             });
-        if !lab && m.stage_pos.is_some() {
-            // Leave room for the selected gap on either side in this small canvas.
-            size = size.min((w * 0.5 - 3.) / (0.96 + m.settings.gap / 100.));
-        } else if lab && pose.action.is_tap() {
-            size = size.min(h * 0.55);
-        }
         let mut p = Pt(w * 0.5, h * 0.52);
+        if lab {
+            if pose.action.is_tap() {
+                size = size.min(h * 0.55);
+            }
+        } else if m.stage_pos.is_some() {
+            size = size.min(art::max_cursor_size(w, m.settings.gap));
+        } else {
+            size = size.min(art::max_demo_size((h - p.1).min(w * 0.5), m.settings.gap));
+        }
         let mut cursor = None;
         if !lab {
             if let Some(pt) = m.stage_pos {
-                p = art::cursor_center(pt, m.track.input.point, Pt(w, h), size, m.settings.gap);
+                p = art::cursor_center(
+                    pt,
+                    m.track.input.point,
+                    Pt(w, h),
+                    size,
+                    m.settings.gap,
+                    &m.track.left_of_pointer,
+                );
                 cursor = Some(art::Cursor {
                     point: m.track.input.point,
                     show_dot: m.settings.replace,
+                });
+            } else if pose.action.is_tap() {
+                // The demonstration buttons use the same spacing as a live click.
+                cursor = Some(art::Cursor {
+                    point: art::demo_point(p, pose.yaw, size, m.settings.gap),
+                    show_dot: true,
                 });
             }
             if pose.action != Action::Yarn {
@@ -693,7 +714,7 @@ fn make_stage(m: &Shared, lab: bool) -> gtk::DrawingArea {
         art::color(c, 0x585267, 1.);
         c.move_to(18., 25.);
         c.show_text(pose.action.name()).unwrap();
-        if !lab && !m.in_stage {
+        if !lab && !m.in_stage && !pose.action.is_tap() {
             c.select_font_face("Sans", cairo::FontSlant::Normal, cairo::FontWeight::Normal);
             c.set_font_size(12.5);
             let tip = "Move, click or drag here";

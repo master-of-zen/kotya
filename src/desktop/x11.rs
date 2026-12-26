@@ -55,7 +55,9 @@ impl X11 {
             &[xinput::EventMask {
                 deviceid: 1,
                 mask: vec![
-                    xinput::XIEventMask::RAW_BUTTON_PRESS | xinput::XIEventMask::RAW_BUTTON_RELEASE,
+                    xinput::XIEventMask::RAW_BUTTON_PRESS
+                        | xinput::XIEventMask::RAW_BUTTON_RELEASE
+                        | xinput::XIEventMask::RAW_MOTION,
                 ],
             }],
         )?
@@ -148,10 +150,16 @@ impl Desktop for X11 {
         "X11"
     }
     fn poll(&mut self, track: &mut Track, s: &Settings, now: f64) -> Result<bool> {
+        let mut transitions = Vec::new();
+        let mut moved = false;
         while let Some(event) = self.conn.poll_for_event()? {
             let (button, down) = match event {
                 Event::XinputRawButtonPress(e) => (e.detail, true),
                 Event::XinputRawButtonRelease(e) => (e.detail, false),
+                Event::XinputRawMotion(_) => {
+                    moved = true;
+                    continue;
+                }
                 Event::XfixesCursorNotify(e) => {
                     self.busy = e.name != 0
                         && matches!(
@@ -163,26 +171,9 @@ impl Desktop for X11 {
                 Event::Error(e) => anyhow::bail!("X11 overlay error {e:?}"),
                 _ => continue,
             };
-            if !s.enabled || !track.ready {
-                continue;
+            if s.enabled && track.ready {
+                transitions.push((button, down, moved));
             }
-            let mut input = Sample {
-                wheel: 0,
-                ..track.input
-            };
-            match button {
-                1..=3 => {
-                    let bit = [1, 4, 2][button as usize - 1];
-                    if down {
-                        input.buttons |= bit;
-                    } else {
-                        input.buttons &= !bit;
-                    }
-                }
-                4..=7 if down => input.wheel = if button % 2 == 0 { -1 } else { 1 },
-                _ => continue,
-            }
-            track.feed(input, now, s.sleep_after);
         }
         if !s.enabled {
             return Ok(false);
@@ -201,13 +192,42 @@ impl Desktop for X11 {
             self.dimensions = Pt(geometry.width.into(), geometry.height.into());
         }
         let p = self.conn.query_pointer(self.root)?.reply()?;
+        // Raw button events have no coordinates. Keep their order relative to
+        // motion so moving then pressing and pressing then dragging in one
+        // frame remain distinct, even for a click between two polls.
+        let point = Pt(p.root_x.into(), p.root_y.into());
+        for (button, down, after_motion) in transitions {
+            let mut input = Sample {
+                point: if after_motion {
+                    point
+                } else {
+                    track.input.point
+                },
+                buttons: track.input.buttons,
+                wheel: 0,
+                busy: self.busy,
+            };
+            match button {
+                1..=3 => {
+                    let bit = [1, 4, 2][button as usize - 1];
+                    if down {
+                        input.buttons |= bit;
+                    } else {
+                        input.buttons &= !bit;
+                    }
+                }
+                4..=7 if down => input.wheel = if button % 2 == 0 { -1 } else { 1 },
+                _ => continue,
+            }
+            track.feed(input, now, s.sleep_after);
+        }
         let flag = |k| i32::from(p.mask.contains(k));
         let buttons = flag(KeyButMask::BUTTON1)
             + flag(KeyButMask::BUTTON3) * 2
             + flag(KeyButMask::BUTTON2) * 4;
         track.feed(
             Sample {
-                point: Pt(p.root_x.into(), p.root_y.into()),
+                point,
                 buttons,
                 wheel: 0,
                 busy: self.busy,

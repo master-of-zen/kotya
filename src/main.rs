@@ -193,13 +193,18 @@ impl Runtime {
         } else {
             "Companion"
         };
+        let action = if self.preview || m.in_stage {
+            m.stage_pose.action
+        } else {
+            m.current
+        };
         format!(
             "{} · {} · {} · {} · {}\n",
             m.backend,
             mode,
             m.settings.movement.name(),
             m.settings.coat.name(),
-            m.current.name()
+            action.name()
         )
     }
 }

@@ -66,6 +66,22 @@ for round in 1 2; do
             sleep 1.45
         fi
         xdotool mousemove 1050 720; sleep .12
+        # Queue motion and a press in the same frame, then drag from that spot.
+        kill -STOP "$pid"
+        sleep .05
+        xdotool mousemove 1160 810 mousedown 1 || { kill -CONT "$pid"; exit 1; }
+        kill -CONT "$pid"
+        sleep .45
+        check_mode 'Left paw'
+        xdotool mousemove 1180 810
+        sleep .12
+        check_mode 'Drag yarn'
+        xdotool mouseup 1 mousemove 1050 720
+        sleep .45
+        xdotool click --delay 0 1
+        sleep .07
+        check_mode 'Left paw'
+        sleep .35
         xdotool mousedown 1
         sleep .45
         check_mode 'Left paw'
@@ -93,4 +109,22 @@ for round in 1 2; do
         [[ $(qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.isScriptLoaded org.kotya.pointer) == false ]]
     fi
 done
+if [[ $XDG_SESSION_TYPE == x11 ]]; then
+    # Preview has its own track and must not save changes to desktop settings.
+    cp "$XDG_CONFIG_HOME/kotya/settings.json" "$HOME/settings.before"
+    "$KOTYA_BIN" --preview &
+    pid=$!
+    sleep .9
+    win=$(xdotool search --onlyvisible --name '^Kotya$' | head -n1)
+    xdotool mousemove --window "$win" 240 227
+    sleep .45
+    xdotool mousedown 3
+    sleep .4
+    [[ $("$KOTYA_BIN" --preview --status) == *"Right paw" ]]
+    xdotool mouseup 3
+    "$KOTYA_BIN" --preview --pause
+    "$KOTYA_BIN" --preview --quit
+    wait "$pid"
+    cmp "$HOME/settings.before" "$XDG_CONFIG_HOME/kotya/settings.json"
+fi
 SESSION
