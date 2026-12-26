@@ -53,11 +53,11 @@ Click an action below the playground to try it. **Sprite sheet** samples all 18 
 
 ## Choose a face
 
-In **Playground**, switch between **Coat** and **Face** above the portraits. Each thumbnail shows how the choice looks with your other selection. Mix six coats with six faces for 36 combinations. Classic keeps Kotya's original look.
+In **Playground**, switch between **Coat** and **Face** above the portraits. Each thumbnail shows how the choice looks with your other selection. Mix six coats with seven faces for 42 combinations. **Classic** keeps Kotya's original look. Pick **Midnight** and **Simple** for a dark silhouette with two gold rings for eyes.
 
-Each face has its own eyes, cheeks, nose and mouth. Kotya keeps his features as he blinks, taps, pounces, meows and sleeps. The desktop app remembers both choices and uses them for the tray icon too. In `--preview` you can try every combination without changing your saved cat.
+Simple keeps the face bare except for the eyes. The other presets also vary his cheeks, nose and mouth. Kotya keeps his features as he blinks, taps, pounces, meows and sleeps. The desktop app remembers both choices and uses them for the tray icon too. In `--preview` you can try every combination without changing your saved cat.
 
-![All six faces on each coat](docs/faces.png)
+![All seven faces on each coat](docs/faces.png)
 
 ## Linux support
 

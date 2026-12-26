@@ -124,6 +124,25 @@ fn eye(c: &Context, look: Look, far: bool, lid: f64, iris: u32, dark_fur: bool) 
     c.scale(1., 1. - lid.abs());
     let base = if dark_fur { iris } else { 0x2c1921 };
     match face {
+        Face::Simple => {
+            // A single ring. Keep the edge of a Calico patch out of its center.
+            ellipse(c, Pt::default(), 3.55, 3.55);
+            if look.coat == Coat::Calico {
+                color(c, if patch { INK } else { palette(look.coat).fur }, 1.);
+                c.fill_preserve().unwrap();
+            }
+            if patch {
+                color(c, INK, 1.);
+                c.set_line_width(3.1);
+                c.stroke_preserve().unwrap();
+            }
+            let ring = if dark_fur || look.coat == Coat::Smoke {
+                iris
+            } else {
+                ink
+            };
+            stroke(c, 1.85, ring);
+        }
         Face::Button => {
             if patch {
                 oval(c, Pt(0., 0.6), 2.9, 3.35, INK);
@@ -169,6 +188,7 @@ fn cheek(c: &Context, look: Look, at: Pt, width: f64, dark: bool) {
     let light = matches!(look.coat, Coat::Snow | Coat::Calico | Coat::Ginger);
     let pink = if light { 0xe85d72 } else { 0xffafb8 };
     match look.face {
+        Face::Simple => {}
         Face::Classic => {
             ellipse(c, Pt::default(), 2.6, 1.28);
             color(c, if dark { 0xffa5af } else { 0xf58286 }, 0.74);
@@ -229,6 +249,7 @@ fn nose(c: &Context, look: Look, x: f64, profile: f64, meow: f64) {
     }
     let rose = if dark { 0xff879e } else { 0xad224c };
     match look.face {
+        Face::Simple => {}
         Face::Classic => {
             c.move_to(-1.15, 0.25);
             c.line_to(1.15, 0.25);
@@ -302,7 +323,7 @@ fn face(c: &Context, look: Look, pal: &Palette, yaw: f64, lid: f64, meow: f64, r
             );
         }
     }
-    if dy > -0.45 {
+    if dy > -0.45 && face != Face::Simple {
         for s in [-1., 1.] {
             let x = 11. * s;
             let offset = if s > 0. { profile * 3. } else { 0. };
@@ -353,10 +374,10 @@ fn face(c: &Context, look: Look, pal: &Palette, yaw: f64, lid: f64, meow: f64, r
         if face == Face::Button && near_visible {
             oval(c, Pt(shift, 7.05), 5.2 - 1.8 * profile, 3.8, 0xffe2c4);
         }
-        if meow > 0.02 {
+        if meow > 0.02 && face != Face::Simple {
             oval(c, Pt(shift, 9.), 3.6, 4.4 * meow, 0x701f37);
             oval(c, Pt(shift, 9. + 2.0 * meow), 2.6, 1.9 * meow, 0xff8e96);
-        } else if profile < 0.9 {
+        } else if profile < 0.9 && face != Face::Simple {
             let mouth = if coat == Coat::Midnight && face != Face::Button {
                 0xffd2bb
             } else {
@@ -1375,6 +1396,36 @@ mod tests {
             assert_eq!(asleep.len(), Face::ALL.len(), "{coat:?} nap");
         }
     }
+    #[test]
+    fn simple_midnight_has_gold_rings_and_a_plain_face() {
+        let look = Look {
+            face: Face::Simple,
+            ..Look::default()
+        };
+        let pal = palette(look.coat);
+        for meow in [0., 1.] {
+            let mut frame = image(160, 192, |c| {
+                c.translate(80., 96.);
+                c.scale(4., 4.);
+                face(c, look, &pal, 0., 0., meow, false);
+            });
+            let stride = frame.stride() as usize;
+            let data = frame.data().unwrap();
+            let pixel = |x: f64, y: f64| {
+                let i = (96. + y * 4.) as usize * stride + (80. + x * 4.) as usize * 4;
+                u32::from_ne_bytes(data[i..i + 4].try_into().unwrap()) & 0xffffff
+            };
+            for side in [-1., 1.] {
+                assert_eq!(pixel(7.35 * side, 2.15), pal.fur);
+                assert_eq!(pixel(10.9 * side, 2.15), pal.eye);
+                assert_eq!(pixel(10. * side, -14.), pal.fur);
+                assert_eq!(pixel(10. * side, 7.), pal.fur);
+            }
+            assert_eq!(pixel(0., 5.75), pal.fur);
+            assert_eq!(pixel(0., 9.), pal.fur);
+        }
+    }
+
     #[test]
     fn right_facing_profiles_match_in_the_inspector_and_on_desktop() {
         for preset in Face::ALL {

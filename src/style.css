@@ -30,7 +30,7 @@ window.kotya, .kotya headerbar, .kotya .root {
 .kotya button.primary:checked label,.kotya button.primary:checked image { color: #19151f; }
 .kotya .panel { background: #ffffff; border: 1px solid #e8e5df; border-radius: 20px; padding: 20px; }
 .kotya stackswitcher.tabs button { padding: 3px 10px; }
-.kotya .preset { padding: 4px; border-radius: 13px; background: #f5f4f2; }
+.kotya .preset { padding: 4px 2px; border-radius: 13px; background: #f5f4f2; }
 .kotya .preset:hover { background: #f0eef9; }
 .kotya .preset:checked { background: #fff1c6; border-color: #f0be45; }
 .kotya .preset label { font-size: 12px; font-weight: 500; }

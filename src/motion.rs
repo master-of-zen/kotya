@@ -170,18 +170,22 @@ pub enum Face {
     Sleepy,
     Cheeky,
     Starry,
+    Simple,
 }
 impl Face {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Classic,
         Self::Button,
         Self::Happy,
         Self::Sleepy,
         Self::Cheeky,
         Self::Starry,
+        Self::Simple,
     ];
     pub fn name(self) -> &'static str {
-        ["Classic", "Button", "Happy", "Sleepy", "Cheeky", "Starry"][self as usize]
+        [
+            "Classic", "Button", "Happy", "Sleepy", "Cheeky", "Starry", "Simple",
+        ][self as usize]
     }
 }
 

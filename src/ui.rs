@@ -418,19 +418,22 @@ fn slider(
     v
 }
 
-fn preset_grid<T: Copy + PartialEq + 'static>(
+fn preset_grid<T: Copy + PartialEq + 'static, const N: usize>(
     m: &Shared,
     stack: &gtk::Stack,
-    choices: impl IntoIterator<Item = T>,
+    choices: [T; N],
     current: T,
     name: fn(T) -> &'static str,
     select: fn(&mut Settings, T),
-) -> gtk::Grid {
-    let grid = gtk::Grid::builder()
-        .column_homogeneous(true)
-        .row_spacing(7)
-        .column_spacing(7)
-        .build();
+) -> gtk::Box {
+    // Each row fills the panel, even when the second has one fewer choice.
+    let grid = column(7);
+    let rows = [row(7), row(7)];
+    for line in &rows {
+        line.set_homogeneous(true);
+        grid.append(line);
+    }
+    let columns = N.div_ceil(rows.len());
     let mut group = None;
     for (i, value) in choices.into_iter().enumerate() {
         let b = gtk::ToggleButton::new();
@@ -451,7 +454,7 @@ fn preset_grid<T: Copy + PartialEq + 'static>(
         content.append(&pic);
         content.append(&gtk::Label::new(Some(name(value))));
         b.set_child(Some(&content));
-        grid.attach(&b, i as i32 % 3, i as i32 / 3, 1, 1);
+        rows[i / columns].append(&b);
         let model = m.clone();
         let stack = stack.downgrade();
         b.connect_toggled(move |b| {

@@ -127,11 +127,13 @@ if [[ $XDG_SESSION_TYPE == x11 ]]; then
     win=$(xdotool search --onlyvisible --name '^Kotya$' | head -n1)
     # The face and coat choices are independent and preview-only.
     xdotool mousemove --window "$win" 700 125 click 1
-    xdotool mousemove --window "$win" 635 256 click 1
+    xdotool mousemove --window "$win" 543 256 click 1
     [[ $("$KOTYA_BIN" --preview --status) == *"Midnight · Cheeky"* ]]
+    xdotool mousemove --window "$win" 728 256 click 1
+    [[ $("$KOTYA_BIN" --preview --status) == *"Midnight · Simple"* ]]
     xdotool mousemove --window "$win" 558 125 click 1
     xdotool mousemove --window "$win" 635 178 click 1
-    [[ $("$KOTYA_BIN" --preview --status) == *"Ginger · Cheeky"* ]]
+    [[ $("$KOTYA_BIN" --preview --status) == *"Ginger · Simple"* ]]
     xdotool mousemove --window "$win" 240 227
     sleep .45
     xdotool mousedown 3
