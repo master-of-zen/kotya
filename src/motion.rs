@@ -223,6 +223,11 @@ pub struct Settings {
     pub coat: Coat,
     pub face: Face,
     pub movement: Movement,
+    /// Steering response in percent, saved independently for each mode.
+    pub pull_turn_speed: f64,
+    pub chase_turn_speed: f64,
+    /// Percentage of the usual distance-dependent running speed.
+    pub chase_speed: f64,
     /// Clear space beyond the paws, as a percentage of the cat's size.
     pub gap: f64,
     pub size: f64,
@@ -235,6 +240,25 @@ pub struct Settings {
 impl Settings {
     pub const MIN_GAP: f64 = 4.;
     pub const MAX_GAP: f64 = 40.;
+    pub const MIN_TURN_SPEED: f64 = 10.;
+    pub const MAX_TURN_SPEED: f64 = 100.;
+    pub const MIN_CHASE_SPEED: f64 = 25.;
+    pub const MAX_CHASE_SPEED: f64 = 200.;
+
+    fn turn_fraction(&self, dt: f64) -> f64 {
+        let speed = match self.movement {
+            Movement::Pull => self.pull_turn_speed,
+            Movement::Chase => self.chase_turn_speed,
+        };
+        if speed >= Self::MAX_TURN_SPEED {
+            return 1.;
+        }
+        // At 50% the remaining angle halves in ln(2)/30 seconds, matching
+        // the original Pull response. Use elapsed time at any refresh rate.
+        let rate = -30. * (1. - speed / 100.).log2();
+        1. - (-dt * rate).exp()
+    }
+
     pub fn look(&self) -> Look {
         Look {
             coat: self.coat,
@@ -248,6 +272,9 @@ impl Default for Settings {
             coat: Coat::Midnight,
             face: Face::Classic,
             movement: Movement::default(),
+            pull_turn_speed: 50.,
+            chase_turn_speed: 100.,
+            chase_speed: 100.,
             gap: Self::MIN_GAP,
             size: 56.,
             replace: true,
@@ -380,7 +407,8 @@ impl Track {
         }
     }
 
-    fn chase(&mut self, now: f64, dt: f64, size: f64) -> Option<Pose> {
+    fn chase(&mut self, now: f64, dt: f64, settings: &Settings) -> Option<Pose> {
+        let size = settings.size;
         let delta = self.target - self.position;
         let distance = delta.norm();
         let can_pounce = !self.dragging
@@ -394,7 +422,9 @@ impl Track {
             self.pursuit = Pursuit::Closing;
         }
 
-        let step = sprint_step(distance, size, dt);
+        // Only the running portion speeds up. The leap and pending tap
+        // continue to use real time, including the frame that starts the leap.
+        let step = sprint_step(distance, size, dt * (settings.chase_speed / 100.));
         let range = (3.5 * size).clamp(168., 270.);
         if matches!(self.pursuit, Pursuit::Closing) && distance - step <= range {
             if distance < range * 0.5 {
@@ -575,7 +605,7 @@ impl Track {
                 };
             }
             Movement::Chase => {
-                leap = self.chase(now, dt, settings.size);
+                leap = self.chase(now, dt, settings);
                 if leap.is_some() || self.position != self.target {
                     self.still_since = now;
                     self.last_action = now;
@@ -587,8 +617,7 @@ impl Track {
         let run = self.speed > 480.;
         if delta.norm() > if chasing { 0.01 } else { 1. } {
             let angle = delta.0.atan2(delta.1) - self.yaw;
-            self.yaw +=
-                angle.sin().atan2(angle.cos()) * if chasing { 1. } else { 1. - (-dt * 30.).exp() };
+            self.yaw += angle.sin().atan2(angle.cos()) * settings.turn_fraction(dt);
         }
         let max_stride = if chasing { 5.4 } else { 3.6 };
         self.stride = (self.stride + dt * (0.9 + self.speed / 350.).min(max_stride)).fract();
@@ -932,6 +961,58 @@ mod tests {
     }
 
     #[test]
+    fn each_mode_turns_on_the_short_arc_independent_of_frame_rate() {
+        // From 135° to -90°, the short turn is +135° across the ±π boundary.
+        let arc = 3. * TAU / 8.;
+        for movement in [Movement::Pull, Movement::Chase] {
+            let turn = |speed, hz| {
+                let mut s = Settings {
+                    movement,
+                    ..Settings::default()
+                };
+                match movement {
+                    Movement::Pull => s.pull_turn_speed = speed,
+                    Movement::Chase => s.chase_turn_speed = speed,
+                }
+                let mut tr = stationary();
+                tr.yaw = arc;
+                tr.feed(sample(-120., 0), 0., s.sleep_after);
+                for frame in 1..=hz / 30 {
+                    tr.advance(f64::from(frame) / f64::from(hz), &s);
+                }
+                (tr.yaw - arc).rem_euclid(TAU)
+            };
+            let slow = turn(10., 30);
+            let original_pull = arc * (1. - (-30.0_f64 / 30.).exp());
+            assert!(slow > 0. && slow < original_pull);
+            for hz in [30, 60, 120] {
+                assert!((turn(10., hz) - slow).abs() < 1e-9);
+                assert!((turn(50., hz) - original_pull).abs() < 1e-9);
+                assert!((turn(100., hz) - arc).abs() < 1e-9);
+            }
+        }
+    }
+
+    #[test]
+    fn chase_speed_scales_short_runs_without_changing_pull() {
+        let travel = |movement, chase_speed| {
+            let s = Settings {
+                movement,
+                chase_speed,
+                ..Settings::default()
+            };
+            let mut tr = stationary();
+            tr.feed(sample(120., 0), 0., s.sleep_after);
+            tr.advance(0.05, &s);
+            tr.position.0
+        };
+        for speed in [25., 100., 200.] {
+            assert!((travel(Movement::Chase, speed) - 38.9 * speed / 100.).abs() < 1e-6);
+            assert_eq!(travel(Movement::Pull, speed), travel(Movement::Pull, 100.));
+        }
+    }
+
+    #[test]
     fn a_long_chase_sprints_pounces_once_and_settles_on_target() {
         let s = Settings {
             movement: Movement::Chase,
@@ -1092,6 +1173,32 @@ mod tests {
     }
 
     #[test]
+    fn chase_speed_changes_time_to_takeoff_but_keeps_leap_and_tap_timing() {
+        let mut previous_run = usize::MAX;
+        for chase_speed in [25., 100., 200.] {
+            let s = Settings {
+                movement: Movement::Chase,
+                chase_speed,
+                ..Settings::default()
+            };
+            let mut tr = stationary();
+            tr.feed(sample(400., 4), 0., s.sleep_after);
+            tr.feed(sample(400., 0), 0.001, s.sleep_after);
+            let frames: Vec<_> = (1..=200)
+                .map(|n| tr.advance(f64::from(n) / 100., &s).action)
+                .collect();
+            let count = |a| frames.iter().filter(|&&action| action == a).count();
+            let run = count(Action::Run);
+            assert!(run > 0 && run < previous_run);
+            previous_run = run;
+            for action in [Action::Pounce, Action::Both] {
+                assert!((count(action) as f64 - action.duration() * 100.).abs() <= 1.);
+            }
+            assert_eq!(tr.position, tr.input.point);
+        }
+    }
+
+    #[test]
     fn moving_after_contact_does_not_trigger_another_chase_tap() {
         let s = Settings {
             movement: Movement::Chase,
@@ -1170,9 +1277,15 @@ mod tests {
         assert!(!s.replace);
         assert_eq!(s.movement, Movement::Pull);
         assert_eq!(s.gap, Settings::default().gap);
+        assert_eq!(s.pull_turn_speed, 50.);
+        assert_eq!(s.chase_turn_speed, 100.);
+        assert_eq!(s.chase_speed, 100.);
         s.movement = Movement::Chase;
         s.face = Face::Cheeky;
         s.gap = 31.;
+        s.pull_turn_speed = 80.;
+        s.chase_turn_speed = 40.;
+        s.chase_speed = 175.;
         let saved = serde_json::to_string(&s).unwrap();
         assert_eq!(serde_json::from_str::<Settings>(&saved).unwrap(), s);
     }

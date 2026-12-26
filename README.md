@@ -31,6 +31,10 @@ Preferences live in `$XDG_CONFIG_HOME/kotya/settings.json`, normally `~/.config/
 
 Choose **Pull** or **Chase** under **Movement**. Pull keeps Kotya close on a short, springy trail. In Chase, he runs faster the farther he falls behind. After a long sprint he crouches, leaps and lands with both paws at the pointer. Move the mouse midair to dodge him and he'll turn around and chase again. If you click during the chase, he taps when he catches up.
 
+**Turn speed** controls how quickly Kotya faces a new direction while moving. Each mode remembers its own setting from 10% to 100%. Pull starts at 50% for a smooth turn. Chase starts at 100% for an instant turn.
+
+**Chase speed** changes his running pace from 25% to 200% of the usual speed. It starts at 100% and only applies in Chase mode. Pounces and paw taps keep their usual timing.
+
 In both modes, the pointer can move up to 10 pixels around a resting cat or 24 pixels while he's curling up or asleep. Small adjustments leave him in place and let his nap timer run. A longer movement wakes him where he fell asleep. A long dash in Chase mode gets him running right away.
 
 **Cursor gap** sets how much space to leave in front of his paws when he catches up, relative to his size. The default of 4% puts the dot within a short tap. With a wider gap, Kotya keeps the same short stroke and a gold ripple marks the click. Both movement modes work with the normal arrow or the gold dot. The desktop app remembers your choices.

@@ -111,6 +111,24 @@ for round in 1 2; do
         xdotool mouseup 1
         xdotool click 4
         check_mode 'Roll'
+        if [[ $movement == Chase ]]; then
+            # Tune both modes. The Chase slider is inactive while in Pull.
+            win=$(xdotool search --onlyvisible --name '^Kotya$' | head -n1)
+            xdotool mousemove --window "$win" 570 377 click 1 key Home
+            xdotool mousemove --window "$win" 735 377 click 1 key End
+            xdotool mousemove --window "$win" 670 316 click 1
+            check_mode 'Pull'
+            xdotool mousemove --window "$win" 585 377 click 1 key End
+            xdotool mousemove --window "$win" 670 377 click 1
+            xdotool mousemove --window "$win" 737 316 click 1
+            check_mode 'Chase'
+            xdotool mousemove 1050 720
+            sleep .4
+            config="$XDG_CONFIG_HOME/kotya/settings.json"
+            grep -q '"pull_turn_speed": 100.0' "$config"
+            grep -q '"chase_turn_speed": 10.0' "$config"
+            grep -q '"chase_speed": 200.0' "$config"
+        fi
     fi
     "$KOTYA_BIN" --pause
     sleep .35
@@ -131,6 +149,8 @@ if [[ $XDG_SESSION_TYPE == x11 ]]; then
     pid=$!
     sleep .9
     win=$(xdotool search --onlyvisible --name '^Kotya$' | head -n1)
+    xdotool mousemove --window "$win" 551 377 click 1
+    xdotool mousemove --window "$win" 680 377 click 1
     # The face and coat choices are independent and preview-only.
     xdotool mousemove --window "$win" 700 125 click 1
     xdotool mousemove --window "$win" 543 256 click 1

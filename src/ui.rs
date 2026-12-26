@@ -131,6 +131,11 @@ impl Model {
 fn row(spacing: i32) -> gtk::Box {
     gtk::Box::new(Horizontal, spacing)
 }
+fn pair() -> gtk::Box {
+    let pair = row(15);
+    pair.set_homogeneous(true);
+    pair
+}
 fn column(spacing: i32) -> gtk::Box {
     gtk::Box::new(Vertical, spacing)
 }
@@ -408,6 +413,8 @@ fn slider(
     let text = label(&format!("{value:.0}{unit}"), "value");
     v.append(&field(name, &text));
     let scale = gtk::Scale::with_range(Horizontal, min, max, 1.);
+    scale.update_property(&[gtk::accessible::Property::Label(name)]);
+    scale.set_round_digits(0);
     scale.set_value(value);
     scale.set_draw_value(false);
     scale.connect_value_changed(move |s| {
@@ -496,34 +503,80 @@ fn settings(m: &Shared, stack: &gtk::Stack) -> (gtk::Box, gtk::Switch) {
     picker.set_cursor_from_name(Some("pointer"));
     panel.append(&picker);
     panel.append(&presets);
+    let turn = gtk::Stack::new();
+    turn.set_tooltip_text(Some(
+        "How quickly Kotya faces a new direction. Each mode remembers its own speed. 100% turns instantly.",
+    ));
+    let model = m.clone();
+    let chase = slider(
+        "Chase speed",
+        Settings::MIN_CHASE_SPEED,
+        Settings::MAX_CHASE_SPEED,
+        config.chase_speed,
+        "%",
+        move |v| model.borrow_mut().settings.chase_speed = v,
+    );
+    chase.set_tooltip_text(Some(
+        "How fast Kotya runs in Chase mode. 100% is the usual pace.",
+    ));
     let modes = row(0);
     modes.add_css_class("tabs");
     modes.set_homogeneous(true);
     let mut first = None;
-    for (mode, tip) in [
-        (Movement::Pull, "Stay close as the cursor pulls Kotya along"),
+    for (mode, speed, tip) in [
+        (
+            Movement::Pull,
+            config.pull_turn_speed,
+            "Stay close as the cursor pulls Kotya along",
+        ),
         (
             Movement::Chase,
+            config.chase_turn_speed,
             "Run after the cursor and pounce at the end of a long chase",
         ),
     ] {
+        let model = m.clone();
+        let steering = slider(
+            "Turn speed",
+            Settings::MIN_TURN_SPEED,
+            Settings::MAX_TURN_SPEED,
+            speed,
+            "%",
+            move |v| {
+                let mut m = model.borrow_mut();
+                match mode {
+                    Movement::Pull => m.settings.pull_turn_speed = v,
+                    Movement::Chase => m.settings.chase_turn_speed = v,
+                }
+            },
+        );
+        turn.add_named(&steering, Some(mode.name()));
         let choice = gtk::ToggleButton::with_label(mode.name());
         choice.set_group(first.as_ref());
         choice.set_active(mode == config.movement);
         choice.set_tooltip_text(Some(tip));
         choice.set_cursor_from_name(Some("pointer"));
         let model = m.clone();
+        let turn = turn.clone();
+        let chase = chase.clone();
         choice.connect_toggled(move |b| {
             if b.is_active() {
                 model.borrow_mut().settings.movement = mode;
+                turn.set_visible_child_name(mode.name());
+                chase.set_sensitive(mode == Movement::Chase);
             }
         });
         modes.append(&choice);
         first.get_or_insert(choice);
     }
     panel.append(&field("Movement", &modes));
-    let dimensions = row(15);
-    dimensions.set_homogeneous(true);
+    turn.set_visible_child_name(config.movement.name());
+    chase.set_sensitive(config.movement == Movement::Chase);
+    let speeds = pair();
+    speeds.append(&turn);
+    speeds.append(&chase);
+    panel.append(&speeds);
+    let dimensions = pair();
     let model = m.clone();
     dimensions.append(&slider("Size", 28., 112., config.size, " px", move |v| {
         model.borrow_mut().settings.size = v
@@ -542,15 +595,6 @@ fn settings(m: &Shared, stack: &gtk::Stack) -> (gtk::Box, gtk::Switch) {
     ));
     dimensions.append(&gap);
     panel.append(&dimensions);
-    let model = m.clone();
-    panel.append(&slider(
-        "Nap after",
-        6.,
-        60.,
-        config.sleep_after,
-        " s",
-        move |v| model.borrow_mut().settings.sleep_after = v,
-    ));
     panel.append(&gtk::Separator::new(Horizontal));
     let replace = gtk::Switch::new();
     replace.set_active(config.replace);
@@ -560,12 +604,23 @@ fn settings(m: &Shared, stack: &gtk::Stack) -> (gtk::Box, gtk::Switch) {
     let sound = gtk::Switch::new();
     sound.set_active(config.sound);
     panel.append(&field("Cat sounds", &sound));
+    let other = pair();
+    let model = m.clone();
+    other.append(&slider(
+        "Nap after",
+        6.,
+        60.,
+        config.sleep_after,
+        " s",
+        move |v| model.borrow_mut().settings.sleep_after = v,
+    ));
     let model = m.clone();
     let volume = slider("Volume", 0., 100., config.volume * 100., "%", move |v| {
         model.borrow_mut().settings.volume = v / 100.
     });
     volume.set_sensitive(config.sound);
-    panel.append(&volume);
+    other.append(&volume);
+    panel.append(&other);
     let model = m.clone();
     sound.connect_active_notify(move |s| {
         let mut m = model.borrow_mut();

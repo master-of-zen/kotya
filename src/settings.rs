@@ -13,6 +13,15 @@ impl Settings {
             .unwrap_or_default();
         s.size = s.size.clamp(28., 112.);
         s.gap = s.gap.clamp(Self::MIN_GAP, Self::MAX_GAP);
+        s.pull_turn_speed = s
+            .pull_turn_speed
+            .clamp(Self::MIN_TURN_SPEED, Self::MAX_TURN_SPEED);
+        s.chase_turn_speed = s
+            .chase_turn_speed
+            .clamp(Self::MIN_TURN_SPEED, Self::MAX_TURN_SPEED);
+        s.chase_speed = s
+            .chase_speed
+            .clamp(Self::MIN_CHASE_SPEED, Self::MAX_CHASE_SPEED);
         s.volume = s.volume.clamp(0., 1.);
         s.sleep_after = s.sleep_after.clamp(6., 60.);
         s
