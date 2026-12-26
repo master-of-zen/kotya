@@ -240,6 +240,62 @@ mod tests {
     }
 
     #[test]
+    fn middle_click_puts_a_paw_on_each_side_of_the_dot() {
+        let point = Pt(600., 400.);
+        for movement in [Movement::Pull, Movement::Chase] {
+            for (size, scale) in [(28., 3), (56., 1), (64., 1), (112., 2)] {
+                let s = Settings {
+                    movement,
+                    size,
+                    ..Settings::default()
+                };
+                let tile = Part::Cat.tile(point, Pt::default(), Pt(1200., 800.), size, scale);
+                let contacts = |track: &Track, pose| {
+                    let mut frame = tile.render(track, pose, &s);
+                    let stride = frame.stride() as usize;
+                    let data = frame.data().unwrap();
+                    // Inspect the fur on each toe above the separate marker.
+                    [-1., 1.].map(|side| {
+                        let x = (tile.local.0 + side * 6.5 * size / 80.) * scale as f64;
+                        let y = (tile.local.1 - 4.5 * size / 80. - 2.) * scale as f64;
+                        let i = y as usize * stride + x as usize * 4;
+                        let [a, r, g, b] =
+                            u32::from_ne_bytes(data[i..i + 4].try_into().unwrap()).to_be_bytes();
+                        a > 192 && r.max(g).max(b) < 100
+                    })
+                };
+                for start in [0.5, 3.1] {
+                    let mut tr = Track::default();
+                    let sample = Sample {
+                        point,
+                        ..Sample::default()
+                    };
+                    tr.feed(sample, 0., s.sleep_after);
+                    let rest = tr.advance(start, &s);
+                    assert_eq!(contacts(&tr, rest), [false, false]);
+                    tr.feed(
+                        Sample {
+                            buttons: 4,
+                            ..sample
+                        },
+                        start,
+                        s.sleep_after,
+                    );
+                    let held = tr.advance(start + 0.5, &s);
+                    assert_eq!(
+                        contacts(&tr, held),
+                        [true, true],
+                        "{movement:?} {size} {start}"
+                    );
+                    tr.feed(sample, start + 0.6, s.sleep_after);
+                    let released = tr.advance(start + 0.9, &s);
+                    assert_eq!(contacts(&tr, released), [false, false]);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn ripple_and_marker_follow_the_pointer_even_with_lag_and_edge_clamping() {
         let origin = Pt(-1920., 0.);
         let screen = Pt(1920., 1080.);
@@ -252,7 +308,9 @@ mod tests {
                         replace,
                         ..Default::default()
                     };
-                    for (buttons, action) in [(1, Action::Left), (2, Action::Right)] {
+                    for (buttons, action) in
+                        [(1, Action::Left), (2, Action::Right), (4, Action::Both)]
+                    {
                         let mut track = Track::default();
                         track.feed(
                             Sample {

@@ -622,16 +622,17 @@ pub fn cursor_center(
 
 #[derive(Clone, Copy)]
 struct Tap {
-    leg: usize,
+    legs: &'static [usize],
     lift: f64,
     press: f64,
     release: f64,
 }
 impl Tap {
     fn new(pose: Pose) -> Option<Self> {
-        let leg = match pose.action {
-            Left => 2,
-            Right => 3,
+        let legs: &[usize] = match pose.action {
+            Left => &[2],
+            Right => &[3],
+            Both => &[2, 3],
             _ => return None,
         };
         let t = pose.phase;
@@ -639,7 +640,7 @@ impl Tap {
         let strike = smooth((t - peak) / (PAW_CONTACT - peak));
         let release = smooth((t - PAW_HOLD) / (1. - PAW_HOLD));
         Some(Self {
-            leg,
+            legs,
             lift: smooth(t / peak) * (1. - strike),
             press: strike * (1. - release),
             release,
@@ -648,7 +649,12 @@ impl Tap {
     fn foot(self, rest: Pt, forward: Pt, outward: Pt, distance: f64) -> Pt {
         // Meet the near edge of the dot with the toes. Never lengthen the
         // stroke to chase a distant pointer, even at a wide custom gap.
-        let mut landing = forward * (distance - 7.).clamp(0., 38.5) + outward * 2.6;
+        let mut landing = if self.legs.len() == 2 {
+            // Land on opposite sides of the same dot so both paws stay visible.
+            forward * (distance - 5.).clamp(0., 40.5) + outward * 6.5
+        } else {
+            forward * (distance - 7.).clamp(0., 38.5) + outward * 2.6
+        };
         // A profile view projects the dot higher than the paws. Keep the
         // wrist below the cheek and bound its travel from the resting stance.
         landing.1 = landing.1.max(rest.1 - 11.);
@@ -686,6 +692,7 @@ pub fn draw_cat(
     let (a, t) = pose.body();
     let scale = size / 80.;
     let tap = Tap::new(pose);
+    let tapping = tap.map_or(&[][..], |tap| tap.legs);
     let pointer = cursor.map_or_else(
         || demo_point(at, pose.yaw, size, Settings::MIN_GAP),
         |cur| cur.point,
@@ -755,7 +762,6 @@ pub fn draw_cat(
     } else {
         breath * 0.6
     };
-    let paw = if a == Both { smooth(arc * 1.4) } else { 0. };
     // Aim the resting rig before a click so contact never turns the torso.
     let yaw = if cursor.is_some() && matches!(a, Idle | Sit) {
         target.0.atan2(target.1)
@@ -792,12 +798,12 @@ pub fn draw_cat(
     let chest = project(
         length,
         0.,
-        19. - bob + 5. * sit - 6. * curl - 10. * stretch + 8. * paw + pitch,
+        19. - bob + 5. * sit - 6. * curl - 10. * stretch + pitch,
     );
     let head = project(
         length + 5. - sit * 7.,
         0.,
-        31. - bob + 6. * sit - 18. * curl - 13. * stretch + 8. * paw + pitch - 2. * landing
+        31. - bob + 6. * sit - 18. * curl - 13. * stretch + pitch - 2. * landing
             + arc * f64::from(a == Meow) * 6.,
     );
     let tail0 = hip + Pt(0., -4.);
@@ -862,9 +868,6 @@ pub fn draw_cat(
             step_height + 3.,
         );
         foot = foot.mix(if front { chest } else { hip }, curl);
-        if front && a == Both {
-            foot = foot.mix(chest + Pt(27. * side, -16. - 9. * arc), paw);
-        }
         if front && a == Yarn {
             foot = foot.mix(project(33., side * 9., 8.), 0.85);
         }
@@ -888,7 +891,7 @@ pub fn draw_cat(
                 );
             }
         }
-        if let Some(tap) = tap.filter(|p| p.leg == i) {
+        if let Some(tap) = tap.filter(|p| p.legs.contains(&i)) {
             // Let the wrist follow small corrections without swivelling the body.
             let angle = click.0.atan2(click.1) - yaw;
             let turn = angle.sin().atan2(angle.cos()).clamp(-0.25, 0.25);
@@ -896,7 +899,7 @@ pub fn draw_cat(
             foot = tap.foot(foot, direction, across * side, click.norm());
         }
         let mut knee = shoulder.mix(foot, 0.58) + Pt(-dx * k * 3.5, if front { 1. } else { -2. });
-        if tap.is_some_and(|p| p.leg == i) {
+        if tapping.contains(&i) {
             knee = knee + across * side * (1.1 * lift + 2.2 * press);
         }
         *leg = [shoulder, knee, foot];
@@ -965,7 +968,7 @@ pub fn draw_cat(
             let head_yaw = yaw * (1. - curl) - 0.18 * curl;
             let lid = match pose.action {
                 Idle | Sit => smooth((t - 0.69) / 0.03) * smooth((0.77 - t) / 0.04),
-                Left | Right => {
+                Left | Right | Both => {
                     smooth((pose.phase - 0.21) / 0.10) * smooth((PAW_HOLD - pose.phase) / 0.095)
                 }
                 Purr => 1.,
@@ -984,8 +987,8 @@ pub fn draw_cat(
             );
             c.restore().unwrap();
         };
-        let foreleg = |tap: Tap| {
-            let [shoulder, elbow, foot] = legs[tap.leg];
+        let foreleg = |i: usize| {
+            let [shoulder, elbow, foot] = legs[i];
             let arm = |width, col| {
                 c.move_to(shoulder.0, shoulder.1);
                 c.curve_to(elbow.0, elbow.1, elbow.0, elbow.1, foot.0, foot.1);
@@ -1014,8 +1017,10 @@ pub fn draw_cat(
                 fur,
             );
         };
-        if let Some(tap) = tap.filter(|_| dy < -0.25) {
-            foreleg(tap);
+        if dy < -0.25 {
+            for &i in tapping {
+                foreleg(i);
+            }
         }
         if dy >= 0. || down > 0. {
             tail();
@@ -1040,7 +1045,7 @@ pub fn draw_cat(
                 }
             }
             for (i, leg) in legs.iter().enumerate() {
-                if tap.is_some_and(|p| p.leg == i) {
+                if tapping.contains(&i) {
                     continue;
                 }
                 if (i % 2 == usize::from(dx < 0.)) != near {
@@ -1049,23 +1054,13 @@ pub fn draw_cat(
                 let col = if near || rim { fur } else { pal.shade };
                 line(c, leg, 10.3 + edge, col);
                 oval(c, leg[2], 5.8 + edge / 2., 5.2 + edge / 2., col);
-                if !rim && paw > 0.4 && i >= 2 && leg[2].1 < chest.1 {
-                    oval(c, leg[2], 2.7, 2., 0xf58d89);
-                    for j in -1..=1 {
-                        oval(
-                            c,
-                            leg[2] + Pt(f64::from(j) * 2.4, -2.8),
-                            0.8,
-                            0.83,
-                            0xf58d89,
-                        );
-                    }
-                }
             }
         }
         // The foreleg runs behind the cheek. Only the paw can come forward.
-        if let Some(tap) = tap.filter(|_| dy >= -0.25) {
-            foreleg(tap);
+        if dy >= -0.25 {
+            for &i in tapping {
+                foreleg(i);
+            }
         }
         if dy >= -0.25 || curl >= 0.1 {
             draw_head();
@@ -1073,14 +1068,13 @@ pub fn draw_cat(
         if dy < 0. && down == 0. {
             tail();
         }
-        if let Some(tap) = tap
-            && !rim
-            && dy >= -0.25
-        {
-            let foot = legs[tap.leg][2];
-            for d in [-1., 1.] {
-                let toe = foot + across * (d * 2.9) + forward * 4.1;
-                line(c, &[toe, toe - forward * 1.8], 0.96, pal.detail);
+        if !rim && dy >= -0.25 {
+            for &i in tapping {
+                let foot = legs[i][2];
+                for d in [-1., 1.] {
+                    let toe = foot + across * (d * 2.9) + forward * 4.1;
+                    line(c, &[toe, toe - forward * 1.8], 0.96, pal.detail);
+                }
             }
         }
     }
@@ -1285,7 +1279,7 @@ mod tests {
         for i in 0..8 {
             let (dx, dy) = direction(i).sin_cos();
             let forward = Pt(dx, dy);
-            for (action, side) in [(Left, -1.), (Right, 1.)] {
+            for (action, side) in [(Left, -1.), (Right, 1.), (Both, -1.), (Both, 1.)] {
                 let outward = Pt(dy, -dx) * side;
                 let rest = Pt(
                     18. * dx + 7. * outward.0,
@@ -1309,7 +1303,7 @@ mod tests {
         }
     }
     #[test]
-    fn ears_and_tail_stay_pixel_aligned_during_both_taps() {
+    fn ears_and_tail_stay_pixel_aligned_during_all_taps() {
         // Above the eyes, no part of the silhouette should change. Try both
         // a preview target and an off-center desktop pointer at double scale.
         for cursor in [
@@ -1339,7 +1333,7 @@ mod tests {
             };
             let idle = silhouette(Pose::new(Idle, 0., 0.));
             assert!(idle.contains(&255));
-            for action in [Left, Right] {
+            for action in [Left, Right, Both] {
                 for phase in [0.14, PAW_CONTACT, 0.45, PAW_HOLD, 0.81, 1.] {
                     let frame = silhouette(Pose::new(action, phase, 0.));
                     assert!(frame == idle, "{action:?} moved the body at {phase}");

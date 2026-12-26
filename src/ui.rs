@@ -588,7 +588,11 @@ fn gestures(m: &Shared) -> gtk::Grid {
     for (i, (a, text, tip)) in [
         (Left, "Left click", "Tap the pointer with the left paw"),
         (Right, "Right click", "Tap the pointer with the right paw"),
-        (Both, "Middle click", "Raise both paws"),
+        (
+            Both,
+            "Middle click",
+            "Tap the pointer with both paws together",
+        ),
         (Yarn, "Drag", "Hold left and move"),
         (Roll, "Scroll", "Roll with the wheel"),
         (Purr, "Purr", "Shake gently"),
@@ -607,7 +611,7 @@ fn gestures(m: &Shared) -> gtk::Grid {
         let pic = drawing(62, 58);
         let model = m.clone();
         pic.set_draw_func(move |_, c, w, h| {
-            let yaw = if matches!(a, Left | Right | Both | Meow) {
+            let yaw = if a.is_tap() || a == Meow {
                 0.
             } else if a == Purr {
                 2.6
@@ -982,11 +986,7 @@ fn sheet(
             for j in 0..5 {
                 let t = (j as f64 + 0.25) / 5.;
                 let p = Pt((j as f64 + 0.5) * w as f64 / 5., h as f64 * 0.55);
-                let yaw = if matches!(a, Action::Left | Action::Right | Action::Both) {
-                    0.
-                } else {
-                    -0.85
-                };
+                let yaw = if a.is_tap() { 0. } else { -0.85 };
                 art::draw_cat(
                     c,
                     p,

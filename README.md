@@ -39,7 +39,7 @@ In both modes, the pointer can move up to 10 pixels around a resting cat or 24 p
 | --- | --- |
 | Move slowly or quickly | Walk or run in Pull mode. Run and pounce over longer distances in Chase mode. |
 | Left or right click | Tap forward with the matching paw while his body stays still. Hold to keep the paw down. |
-| Middle click | Raise both paws |
+| Middle click | Tap both front paws together on either side of the pointer. Hold to keep them down. |
 | Drag with the left button | Carry a ball of yarn |
 | Scroll | Roll with the wheel |
 | Shake gently or sharply | Purr and turn with hearts, or spin and fall |

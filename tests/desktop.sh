@@ -99,6 +99,12 @@ for round in 1 2; do
         sleep .45
         check_mode 'Right paw'
         xdotool mouseup 3
+        xdotool mousedown 2
+        sleep .45
+        check_mode 'Both paws'
+        xdotool mouseup 2
+        sleep .25
+        check_mode 'Idle'
         xdotool mousedown 1 mousemove 1110 640
         sleep .15
         check_mode 'Drag yarn'
@@ -140,6 +146,9 @@ if [[ $XDG_SESSION_TYPE == x11 ]]; then
     sleep .4
     [[ $("$KOTYA_BIN" --preview --status) == *"Right paw" ]]
     xdotool mouseup 3
+    xdotool click --delay 0 2
+    sleep .09
+    [[ $("$KOTYA_BIN" --preview --status) == *"Both paws" ]]
     "$KOTYA_BIN" --preview --pause
     "$KOTYA_BIN" --preview --quit
     wait "$pid"

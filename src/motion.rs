@@ -57,7 +57,14 @@ pub enum Action {
 }
 impl Action {
     pub fn is_tap(self) -> bool {
-        matches!(self, Self::Left | Self::Right)
+        matches!(self, Self::Left | Self::Right | Self::Both)
+    }
+    fn tap_for_buttons(buttons: i32) -> Self {
+        match buttons {
+            1 => Self::Left,
+            2 => Self::Right,
+            _ => Self::Both, // Middle button or a chord.
+        }
     }
     pub const ALL: [Self; 18] = {
         use Action::*;
@@ -90,7 +97,7 @@ impl Action {
     }
     pub fn duration(self) -> f64 {
         [
-            3.2, 0.82, 0.48, 1.8, 1.2, 0.95, 3.2, 0.84, 0.36, 0.36, 0.46, 1.52, 2.1, 1.6, 1.1,
+            3.2, 0.82, 0.48, 1.8, 1.2, 0.95, 3.2, 0.84, 0.36, 0.36, 0.36, 1.52, 2.1, 1.6, 1.1,
             0.54, 0.72, 0.38,
         ][self as usize]
     }
@@ -105,7 +112,7 @@ pub struct Pose {
     pub phase: f64,
     pub yaw: f64,
     pub reverse: bool,
-    // A single paw has its own clock, independent of the standing or sitting rig.
+    // A tap has its own clock, independent of the standing or sitting rig.
     planted: Option<(Action, f64)>,
 }
 impl Pose {
@@ -496,21 +503,17 @@ impl Track {
         }
         if self.input.buttons != 0
             && input.buttons == 0
-            && let Some((a @ (Action::Left | Action::Right | Action::Both), start)) =
-                &mut self.reaction
+            && let Some((a, start)) = &mut self.reaction
+            && a.is_tap()
         {
             *start = start.max(now - PAW_HOLD * a.duration());
         }
         if input.buttons != 0 && input.buttons != self.input.buttons {
-            let action = match input.buttons {
-                1 => Action::Left,
-                2 => Action::Right,
-                _ => Action::Both,
-            };
+            let action = Action::tap_for_buttons(input.buttons);
             if pressed != 0 {
                 self.down = input.point;
                 self.play(action, now);
-            } else if action.is_tap() && matches!(self.reaction, Some((Action::Both, _))) {
+            } else if action != Action::Both && matches!(self.reaction, Some((Action::Both, _))) {
                 // Rest the remaining paw without playing another click.
                 self.reaction = Some((action, now - PAW_HOLD * action.duration()));
                 self.tap_landed = true;
@@ -621,7 +624,7 @@ impl Track {
                 return Pose::new(Run, self.stride, self.yaw);
             }
             let mut phase = (now - t) / action.duration();
-            if self.input.buttons != 0 && matches!(action, Left | Right | Both) {
+            if self.input.buttons != 0 && action.is_tap() {
                 phase = phase.min(PAW_HOLD);
             }
             if phase < 1. {
@@ -633,7 +636,7 @@ impl Track {
                     action,
                     phase,
                     match action {
-                        Both | Meow => 0.,
+                        Meow => 0.,
                         Wake | Stretch => -0.9,
                         _ => front,
                     },
@@ -653,11 +656,7 @@ impl Track {
             return Pose::new(if run { Run } else { Walk }, self.stride, self.yaw);
         }
         if self.input.buttons != 0 {
-            return match self.input.buttons {
-                1 => rest.tap(Left, PAW_HOLD),
-                2 => rest.tap(Right, PAW_HOLD),
-                _ => Pose::new(Both, PAW_HOLD, 0.),
-            };
+            return rest.tap(Action::tap_for_buttons(self.input.buttons), PAW_HOLD);
         }
         let bed = settings.sleep_after;
         if idle >= bed {
@@ -682,6 +681,7 @@ pub fn direction(i: usize) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    const CLICKS: [(i32, Action); 3] = [(1, Action::Left), (2, Action::Right), (4, Action::Both)];
     fn stationary() -> Track {
         let mut tr = Track::default();
         tr.feed(Sample::default(), 0., 15.);
@@ -712,7 +712,7 @@ mod tests {
     #[test]
     fn hold_keeps_the_paw_down_and_release_finishes_the_tap() {
         let settings = Settings::default();
-        for (button, action) in [(1, Action::Left), (2, Action::Right)] {
+        for (button, action) in CLICKS {
             let mut tr = stationary();
             tr.feed(sample(0., button), 0.1, 15.);
             for time in [0.32, 0.45, 0.6, 5.] {
@@ -730,7 +730,7 @@ mod tests {
     fn tapping_preserves_the_stance_and_facing_through_release() {
         let settings = Settings::default();
         for (start, stance) in [(0.61, Action::Idle), (3.12, Action::Sit)] {
-            for (button, action) in [(1, Action::Left), (2, Action::Right)] {
+            for (button, action) in CLICKS {
                 let mut tr = stationary();
                 tr.yaw = 1.1;
                 let before = tr.advance(start, &settings);
@@ -878,7 +878,7 @@ mod tests {
                 movement,
                 ..Default::default()
             };
-            for (button, action) in [(1, Action::Left), (2, Action::Right)] {
+            for (button, action) in CLICKS {
                 let mut tr = stationary();
                 let before = tr.advance(3.1, &s);
                 tr.feed(sample(5., 0), 3.11, s.sleep_after);
@@ -1069,7 +1069,7 @@ mod tests {
             movement: Movement::Chase,
             ..Settings::default()
         };
-        for (button, action) in [(1, Action::Left), (2, Action::Right)] {
+        for (button, action) in CLICKS {
             let mut track = stationary();
             track.feed(sample(400., button), 0., 15.);
             track.feed(sample(400., 0), 0.001, 15.);
@@ -1097,7 +1097,7 @@ mod tests {
             movement: Movement::Chase,
             ..Settings::default()
         };
-        for button in [1, 2] {
+        for (button, _) in CLICKS {
             let mut tr = stationary();
             tr.feed(sample(0., button), 0.01, 15.);
             tr.feed(sample(0., 0), 0.03, 15.);
@@ -1149,7 +1149,7 @@ mod tests {
     #[test]
     fn moving_during_or_releasing_a_long_press_does_not_trigger_wake() {
         let s = Settings::default();
-        for (button, action) in [(1, Action::Left), (2, Action::Right)] {
+        for (button, action) in CLICKS {
             for remaining in [button, 0] {
                 let mut tr = stationary();
                 tr.feed(sample(0., button), 0.1, 15.);
