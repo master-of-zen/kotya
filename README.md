@@ -31,7 +31,9 @@ Preferences live in `$XDG_CONFIG_HOME/kotya/settings.json`, normally `~/.config/
 
 Choose **Pull** or **Chase** under **Movement**. Pull keeps Kotya close on a short, springy trail. In Chase, he runs faster the farther he falls behind. After a long sprint he crouches, leaps and lands with both paws at the pointer. Move the mouse midair to dodge him and he'll turn around and chase again. If you click during the chase, he taps when he catches up.
 
-**Cursor gap** sets how much space to leave in front of his paws, relative to his size. The default of 4% puts the dot within a short tap. With a wider gap, Kotya keeps the same short stroke and a gold ripple marks the click. Both movement modes work with the normal arrow or the gold dot. The desktop app remembers your choices.
+In both modes, the pointer can move up to 10 pixels around a resting cat or 24 pixels while he's curling up or asleep. Small adjustments leave him in place and let his nap timer run. A longer movement wakes him where he fell asleep. A long dash in Chase mode gets him running right away.
+
+**Cursor gap** sets how much space to leave in front of his paws when he catches up, relative to his size. The default of 4% puts the dot within a short tap. With a wider gap, Kotya keeps the same short stroke and a gold ripple marks the click. Both movement modes work with the normal arrow or the gold dot. The desktop app remembers your choices.
 
 | Gesture | Cat reaction |
 | --- | --- |
@@ -42,7 +44,7 @@ Choose **Pull** or **Chase** under **Movement**. Pull keeps Kotya close on a sho
 | Scroll | Roll with the wheel |
 | Shake gently or sharply | Purr and turn with hearts, or spin and fall |
 | Change output volume or mute | Meow, with an optional sound |
-| Wait | Sit, stretch, curl up and nap. Movement wakes the cat. |
+| Wait | Sit, stretch, curl up and nap. A small nudge lets him sleep. |
 | An app requests a recognized busy cursor | Show loading dots |
 
 Choose from Midnight, Ginger, Snow, Smoke, Calico and Mocha. Click an action below the playground to try it. **Sprite sheet** samples all 18 animations. Select one to open **Mechanism**, with eight directions, frame stepping, speed controls and an optional joint overlay.

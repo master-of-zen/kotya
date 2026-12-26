@@ -241,6 +241,10 @@ pub fn portrait(c: &Context, at: Pt, diameter: f64, coat: Coat) {
 }
 
 fn heart(c: &Context, at: Pt, size: f64) {
+    // A shake starts a new heart at zero scale, which Cairo cannot invert.
+    if size < 0.02 {
+        return;
+    }
     c.save().unwrap();
     c.translate(at.0, at.1);
     c.scale(size, size);
@@ -307,12 +311,11 @@ fn bubble(c: &Context, at: Pt, text: &str, scale: f64) {
     c.restore().unwrap();
 }
 
-/// Pointer in logical canvas pixels.
-/// The pointer itself is never clamped, even at the corner of a monitor.
+/// The live click point and Kotya's independent facing target, in canvas pixels.
 #[derive(Clone, Copy)]
 pub struct Cursor {
     pub point: Pt,
-    pub show_dot: bool,
+    pub aim: Pt,
 }
 
 pub const DOT_RADIUS: f64 = 4.35;
@@ -462,8 +465,8 @@ pub fn draw_cat(
         || demo_point(at, pose.yaw, size, Settings::MIN_GAP),
         |cur| cur.point,
     );
-    // The ripple follows the exact pointer even when the wrist stops short.
-    let target = (pointer - at) * (1. / scale);
+    let target = (cursor.map_or(pointer, |cur| cur.aim) - at) * (1. / scale);
+    let click = (pointer - at) * (1. / scale);
     let press = tap.map_or(0., |p| p.press);
     let lift = tap.map_or(0., |p| p.lift);
     let phase = TAU * t;
@@ -661,7 +664,11 @@ pub fn draw_cat(
             }
         }
         if let Some(tap) = tap.filter(|p| p.leg == i) {
-            foot = tap.foot(foot, forward, across * side, target.norm());
+            // Let the wrist follow small corrections without swivelling the body.
+            let angle = click.0.atan2(click.1) - yaw;
+            let turn = angle.sin().atan2(angle.cos()).clamp(-0.25, 0.25);
+            let direction = forward * turn.cos() + across * turn.sin();
+            foot = tap.foot(foot, direction, across * side, click.norm());
         }
         let mut knee = shoulder.mix(foot, 0.58) + Pt(-dx * k * 3.5, if front { 1. } else { -2. });
         if tap.is_some_and(|p| p.leg == i) {
@@ -873,7 +880,7 @@ pub fn draw_cat(
         let radius = (RIPPLE_RADIUS - (RIPPLE_RADIUS - 4.) * (1. - f).powi(2)) * ripple_scale;
         let fade = 1. - smooth((f - 0.28) / 0.72);
         for (width, col) in [(3.2, WHITE), (1.65, 0xffa50d)] {
-            c.arc(target.0, target.1, radius, 0., TAU);
+            c.arc(click.0, click.1, radius, 0., TAU);
             color(c, col, fade);
             c.set_line_width(width * ripple_scale);
             c.stroke().unwrap();
@@ -939,11 +946,7 @@ pub fn draw_cat(
         _ => {}
     }
     c.restore().unwrap();
-    if let Some(cur) = cursor {
-        if cur.show_dot {
-            pointer_dot(c, pointer, size, pose);
-        }
-    } else if tap.is_some() {
+    if cursor.is_none() && tap.is_some() {
         dot(c, pointer, (3.6 * scale).min(DOT_RADIUS));
     }
 }
@@ -1020,10 +1023,7 @@ mod tests {
                     Coat::Midnight,
                     Pose::new(Stretch, 0.5, -1.1),
                     false,
-                    Some(Cursor {
-                        point,
-                        show_dot: false,
-                    }),
+                    Some(Cursor { point, aim: point }),
                 );
             });
             assert!(area.data().unwrap().iter().all(|&v| v < 128), "{point:?}");
@@ -1091,7 +1091,7 @@ mod tests {
             None,
             Some(Cursor {
                 point: Pt(190., 210.),
-                show_dot: false,
+                aim: Pt(190., 210.),
             }),
         ] {
             let silhouette = |pose| {
@@ -1111,6 +1111,24 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn a_purr_can_start_and_repeat_with_invisible_hearts() {
+        for phase in [0., 2. / 9., 4. / 9., 2. / 3.] {
+            let mut frame = image(144, 144, |c| {
+                draw_cat(
+                    c,
+                    Pt(72., 72.),
+                    56.,
+                    Coat::Midnight,
+                    Pose::new(Purr, phase, 0.),
+                    false,
+                    None,
+                )
+            });
+            assert!(frame.data().unwrap().contains(&255));
+        }
+    }
+
     #[test]
     fn every_pose_and_coat_produces_a_visible_transparent_sprite() {
         for action in Action::ALL {

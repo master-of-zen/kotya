@@ -223,6 +223,11 @@ pub const PAW_HOLD: f64 = 0.56;
 pub const TAKEOFF: f64 = 0.14;
 pub const TOUCHDOWN: f64 = 0.74;
 
+// Measure from the last place Kotya settled, not from the last mouse event.
+const REST_RADIUS: f64 = 10.;
+const NAP_RADIUS: f64 = 24.;
+const FOLLOW_GRACE: f64 = 0.09;
+
 #[derive(Clone, Copy, Default)]
 enum Pursuit {
     #[default]
@@ -240,6 +245,10 @@ fn sprint_step(distance: f64, size: f64, dt: f64) -> f64 {
     // through the frame so low refresh rates don't get a faster chase.
     let speed = |d: f64| 610. + 3. * size + 2. * (d - 160.).clamp(0., 1100.);
     speed(distance - speed(distance) * dt * 0.5) * dt
+}
+
+fn long_chase(distance: f64, size: f64) -> bool {
+    distance >= (4.5 * size).clamp(240., 360.)
 }
 
 /// Detect direction reversals over a short series of substantial strokes.
@@ -287,6 +296,10 @@ impl Shake {
 pub struct Track {
     pub input: Sample,
     pub position: Pt,
+    // The real pointer is always live. This destination only follows a
+    // deliberate movement, so incidental motion can't drag a resting cat.
+    target: Pt,
+    follow_until: f64,
     // The desktop and playground each remember the side of the last rendered frame.
     pub left_of_pointer: std::cell::Cell<bool>,
     pub ready: bool,
@@ -306,24 +319,21 @@ pub struct Track {
     pub sound: Option<Action>,
 }
 impl Track {
-    /// During a leap the feet follow the flight path. The marker is still
-    /// drawn separately at the live pointer, even when the mouse dodges.
+    /// Keep the body planted while waking and on its own path during a leap.
+    /// The marker and click effects always use the live pointer.
     pub fn foot_target(&self) -> Pt {
-        if matches!(self.pursuit, Pursuit::Leaping { .. }) {
+        if matches!(self.pursuit, Pursuit::Leaping { .. })
+            || matches!(self.reaction, Some((Action::Wake, _)))
+        {
             self.position
         } else {
-            self.input.point
+            self.target
         }
     }
 
     fn chase(&mut self, now: f64, dt: f64, size: f64) -> Option<Pose> {
-        let delta = self.input.point - self.position;
+        let delta = self.target - self.position;
         let distance = delta.norm();
-        let long_chase = distance >= (4.5 * size).clamp(240., 360.);
-        if long_chase && matches!(self.reaction, Some((Action::Wake, _))) {
-            // A dash across the desktop wakes the cat immediately.
-            self.reaction = None;
-        }
         let can_pounce = !self.dragging
             && !self.input.busy
             && self
@@ -331,7 +341,7 @@ impl Track {
                 .is_none_or(|(a, _)| a.is_tap() && !self.tap_landed);
         if !can_pounce {
             self.pursuit = Pursuit::Running;
-        } else if matches!(self.pursuit, Pursuit::Running) && long_chase {
+        } else if matches!(self.pursuit, Pursuit::Running) && long_chase(distance, size) {
             self.pursuit = Pursuit::Closing;
         }
 
@@ -345,7 +355,7 @@ impl Track {
                 let approach = (distance - range).max(0.);
                 self.pursuit = Pursuit::Leaping {
                     from: self.position + delta * (approach / distance),
-                    goal: self.input.point,
+                    goal: self.target,
                     start: now - dt + dt * approach / step.max(f64::EPSILON),
                 };
             }
@@ -361,12 +371,14 @@ impl Track {
                     0.1 + 0.9 * (t - TAKEOFF) / (TOUCHDOWN - TAKEOFF)
                 };
                 self.position = from.mix(goal, progress);
-            } else if (goal - self.input.point).norm() > size * 0.25 {
-                self.position = goal;
-                self.pursuit = Pursuit::Running;
-                return None;
             } else {
-                self.position = self.input.point;
+                self.position = goal;
+                if (goal - self.input.point).norm() > REST_RADIUS {
+                    self.target = self.input.point;
+                    self.pursuit = Pursuit::Running;
+                    return None;
+                }
+                self.target = goal;
                 if t >= 1. {
                     self.pursuit = Pursuit::Running;
                     return None;
@@ -375,7 +387,7 @@ impl Track {
             return Some(Pose::new(Action::Pounce, t, direction.0.atan2(direction.1)));
         }
         self.position = if distance <= step {
-            self.input.point
+            self.target
         } else {
             self.position + delta.limit(step)
         };
@@ -394,11 +406,37 @@ impl Track {
             self.sound = Some(action);
         }
     }
+    fn moved(&mut self, input: Sample, now: f64, sleep_after: f64) {
+        let idle = now - self.last_action;
+        let radius = if idle >= sleep_after - Action::Lie.duration() {
+            NAP_RADIUS
+        } else {
+            REST_RADIUS
+        };
+        let dragging = self.input.buttons & input.buttons & 1 != 0
+            && (self.dragging || (self.down - input.point).norm() > 7.);
+        if !dragging && now >= self.follow_until && (input.point - self.target).norm() <= radius {
+            return;
+        }
+        // Once moving, accept the whole stroke, including slow one-pixel steps.
+        self.target = input.point;
+        self.follow_until = now + FOLLOW_GRACE;
+        self.still_since = now;
+        if idle >= sleep_after && self.input.buttons == 0 && input.buttons == 0 {
+            self.play(Action::Wake, now);
+        }
+        if input.buttons == 0
+            && let Some(action) = self.shake.moved(input.point, now)
+        {
+            self.play(action, now);
+        }
+        self.last_action = now;
+    }
     pub fn feed(&mut self, input: Sample, now: f64, sleep_after: f64) {
-        let d = input.point - self.input.point;
         let pressed = input.buttons & !self.input.buttons;
         if !self.ready {
             self.position = input.point;
+            self.target = input.point;
             self.last_frame = now;
             self.last_action = now;
             self.still_since = now;
@@ -408,18 +446,8 @@ impl Track {
                 last_turn: now,
                 ..Default::default()
             };
-        } else if d.norm() > 0.01 {
-            self.still_since = now;
-            if now - self.last_action > sleep_after && self.input.buttons == 0 && input.buttons == 0
-            {
-                self.play(Action::Wake, now);
-            }
-            if input.buttons == 0
-                && let Some(action) = self.shake.moved(input.point, now)
-            {
-                self.play(action, now);
-            }
-            self.last_action = now;
+        } else if input.point != self.input.point {
+            self.moved(input, now, sleep_after);
         }
         if input.buttons != self.input.buttons || input.busy {
             self.last_action = now;
@@ -473,8 +501,16 @@ impl Track {
             self.still_since = now - (self.last_frame - self.still_since).max(0.);
         }
         self.last_frame = now;
-        let delta = self.input.point - self.position;
+        let delta = self.target - self.position;
         let chasing = settings.movement == Movement::Chase;
+        if let Some((Wake, start)) = self.reaction {
+            let phase = (now - start) / Wake.duration();
+            if phase < 1. && !(chasing && long_chase(delta.norm(), settings.size)) {
+                return Pose::new(Wake, phase, -0.9);
+            }
+            self.reaction = None;
+            self.still_since = now;
+        }
         let previous = self.position;
         let mut leap = None;
         match settings.movement {
@@ -486,12 +522,16 @@ impl Track {
                 } else {
                     (13., 1.65)
                 };
-                self.position =
-                    self.input.point - (delta * (-dt * rate).exp()).limit(settings.size * length);
+                let lag = (delta * (-dt * rate).exp()).limit(settings.size * length);
+                self.position = if lag.norm() < 0.01 {
+                    self.target
+                } else {
+                    self.target - lag
+                };
             }
             Movement::Chase => {
                 leap = self.chase(now, dt, settings.size);
-                if leap.is_some() || self.position != self.input.point {
+                if leap.is_some() || self.position != self.target {
                     self.still_since = now;
                     self.last_action = now;
                 }
@@ -528,7 +568,7 @@ impl Track {
             return Pose::new(Yarn, self.stride, self.yaw);
         }
         if let Some((action, t)) = self.reaction {
-            if chasing && action.is_tap() && self.position != self.input.point {
+            if chasing && action.is_tap() && self.position != self.target {
                 // Carry pending clicks to the destination, but never replay
                 // a tap that already landed before the pointer moved.
                 if !self.tap_landed {
@@ -731,7 +771,7 @@ mod tests {
         assert!(tr.reaction.is_none());
     }
     #[test]
-    fn cat_rests_then_wakes_on_first_move() {
+    fn cat_rests_then_wakes_on_deliberate_motion() {
         let mut tr = stationary();
         let s = Settings::default();
         for (t, expected) in [
@@ -745,6 +785,74 @@ mod tests {
         }
         tr.feed(sample(45., 0), 15.7, 15.);
         assert_eq!(tr.advance(15.71, &s).action, Action::Wake);
+    }
+
+    #[test]
+    fn small_nudges_do_not_reset_rest_and_slow_displacement_wakes_in_place() {
+        for movement in [Movement::Pull, Movement::Chase] {
+            for replace in [true, false] {
+                let s = Settings {
+                    movement,
+                    replace,
+                    ..Settings::default()
+                };
+                let mut tr = stationary();
+                for (time, x, action) in [
+                    (0.3, 5., Action::Idle),
+                    (3.1, -5., Action::Sit),
+                    (14.5, 5., Action::Lie),
+                    (15.1, -5., Action::Nap),
+                    (16., 0., Action::Nap),
+                ] {
+                    tr.feed(sample(x, 0), time, s.sleep_after);
+                    assert_eq!(tr.advance(time, &s).action, action);
+                    assert_eq!(tr.input.point, Pt(x, 0.));
+                    assert_eq!(tr.position, Pt::default());
+                }
+                for i in 1..=25 {
+                    let time = 16. + i as f64 / 100.;
+                    tr.feed(sample(i as f64, 0), time, s.sleep_after);
+                    let pose = tr.advance(time, &s);
+                    assert_eq!(
+                        pose.action,
+                        if i == 25 { Action::Wake } else { Action::Nap }
+                    );
+                }
+                assert_eq!(tr.advance(16.9, &s).action, Action::Wake);
+                assert_eq!(tr.position, Pt::default());
+                assert_eq!(tr.foot_target(), tr.position);
+                for i in 1..=120 {
+                    tr.advance(17. + i as f64 / 60., &s);
+                }
+                assert_eq!(tr.position, Pt(25., 0.));
+            }
+        }
+    }
+
+    #[test]
+    fn a_nearby_click_keeps_the_stance_and_dragging_still_follows() {
+        for movement in [Movement::Pull, Movement::Chase] {
+            let s = Settings {
+                movement,
+                ..Default::default()
+            };
+            for (button, action) in [(1, Action::Left), (2, Action::Right)] {
+                let mut tr = stationary();
+                let before = tr.advance(3.1, &s);
+                tr.feed(sample(5., 0), 3.11, s.sleep_after);
+                tr.feed(sample(5., button), 3.12, s.sleep_after);
+                let click = tr.advance(3.26, &s);
+                assert_eq!(click.action, action);
+                assert_eq!(click.body().0, before.action);
+                assert_eq!(tr.position, Pt::default());
+                assert_eq!(tr.foot_target(), Pt::default());
+                if button == 1 {
+                    tr.feed(sample(-3., button), 3.3, s.sleep_after);
+                    assert_eq!(tr.advance(3.32, &s).action, Action::Yarn);
+                    assert_eq!(tr.foot_target(), Pt(-3., 0.));
+                }
+            }
+        }
     }
     #[test]
     fn loading_and_volume_reactions_have_priority() {

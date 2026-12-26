@@ -23,8 +23,8 @@ pub fn open() -> Result<Box<dyn Desktop>> {
     Ok(Box::new(x11::X11::new()?))
 }
 
-// A chasing cat can be an entire monitor away from the hot spot. Keep both
-// surfaces small and click-through, even for a multi-monitor chase.
+// A cat can sleep on one monitor while the hot spot crosses to another.
+// Keep both surfaces small, independent and click-through.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Part {
     Cat,
@@ -35,8 +35,8 @@ impl Part {
     fn anchor(self, track: &Track, s: &Settings) -> Option<Pt> {
         match self {
             Self::Cat if s.movement == Movement::Chase => Some(track.position),
-            Self::Cat => Some(track.input.point),
-            Self::Marker if s.movement == Movement::Chase && s.replace => Some(track.input.point),
+            Self::Cat => Some(track.foot_target()),
+            Self::Marker if s.replace => Some(track.input.point),
             Self::Marker => None,
         }
     }
@@ -81,21 +81,21 @@ impl Tile {
                 return;
             }
             let lag = track.position - track.foot_target();
-            let (cat, pointer) = match s.movement {
+            let (cat, aim) = match s.movement {
                 Movement::Pull => (self.local + lag, self.local),
                 Movement::Chase => (self.local, self.local - lag),
             };
             let pos = art::cursor_center(
                 cat,
-                pointer,
+                aim,
                 Pt(self.side.into(), self.side.into()),
                 s.size,
                 s.gap,
                 &track.left_of_pointer,
             );
             let cursor = art::Cursor {
-                point: pointer,
-                show_dot: s.replace && s.movement == Movement::Pull,
+                point: cat + (track.input.point - track.position),
+                aim,
             };
             art::draw_cat(c, pos, s.size, s.coat, pose, false, Some(cursor));
         })
@@ -105,6 +105,52 @@ impl Tile {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn resting_cat_pixels_stay_put_when_the_marker_moves() {
+        let bounds = Pt(1920., 1080.);
+        for movement in [Movement::Pull, Movement::Chase] {
+            let s = Settings {
+                movement,
+                ..Default::default()
+            };
+            for point in [Pt(720., 500.), Pt(700., 12.), Pt(1918., 500.)] {
+                for now in [0.5, 3.1, 15.1] {
+                    let mut track = Track::default();
+                    track.feed(
+                        Sample {
+                            point,
+                            ..Default::default()
+                        },
+                        0.,
+                        s.sleep_after,
+                    );
+                    let frame = |track: &Track, pose| {
+                        assert_eq!(Part::Cat.anchor(track, &s), Some(point));
+                        let tile = Part::Cat.tile(point, Pt::default(), bounds, s.size, 1);
+                        tile.render(track, pose, &s).data().unwrap().to_vec()
+                    };
+                    let pose = track.advance(now, &s);
+                    let before = frame(&track, pose);
+                    let nudge = point + Pt(-3., -4.);
+                    track.feed(
+                        Sample {
+                            point: nudge,
+                            ..Default::default()
+                        },
+                        now,
+                        s.sleep_after,
+                    );
+                    let pose = track.advance(now, &s);
+                    assert_eq!(Part::Marker.anchor(&track, &s), Some(nudge));
+                    assert!(
+                        frame(&track, pose) == before,
+                        "{movement:?} {point:?} {now}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn chase_surfaces_follow_their_own_monitors_and_scales() {
         let mut track = Track::default();
@@ -242,9 +288,19 @@ mod tests {
                             r > 120 && r > g && g > b
                         });
                         assert!(ring, "{size} {p:?} {replace} {action:?}");
-                        if replace {
+                        let marker = Part::Marker.anchor(&track, &s);
+                        assert_eq!(marker, replace.then_some(p));
+                        if let Some(point) = marker {
                             // The small gold center is antialiased at 1×.
-                            let [_, r, g, b] = pixel(x, y).to_be_bytes();
+                            let tile = Part::Marker.tile(point, origin, screen, size, scale);
+                            let mut dot = tile.render(&track, pose, &s);
+                            let i = (tile.local.1 as usize * dot.stride() as usize
+                                + tile.local.0 as usize * 4)
+                                * scale as usize;
+                            let data = dot.data().unwrap();
+                            let [_, r, g, b] =
+                                u32::from_ne_bytes(data[i..i + 4].try_into().unwrap())
+                                    .to_be_bytes();
                             assert!(r > 230 && (175..215).contains(&g) && b < 85);
                         }
                     }
@@ -257,7 +313,7 @@ mod tests {
     fn hot_spot_tracks_the_pointer_across_edges_and_scaled_outputs() {
         for p in [Pt(-1920., 0.), Pt(-1., 1079.), Pt(-603., 550.)] {
             let origin = Pt(-1920., 0.);
-            let tile = Part::Cat.tile(p, origin, Pt(1920., 1080.), 56., 2);
+            let tile = Part::Marker.tile(p, origin, Pt(1920., 1080.), 56., 2);
             assert_eq!(
                 tile.local + Pt(tile.left.into(), tile.top.into()) + origin,
                 p

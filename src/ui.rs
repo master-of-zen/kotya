@@ -685,15 +685,13 @@ fn make_stage(m: &Shared, lab: bool) -> gtk::DrawingArea {
                     &m.track.left_of_pointer,
                 );
                 cursor = Some(art::Cursor {
-                    point: target,
-                    show_dot: false,
+                    point: m.track.input.point,
+                    aim: target,
                 });
             } else if pose.action.is_tap() {
                 // The demonstration buttons use the same spacing as a live click.
-                cursor = Some(art::Cursor {
-                    point: art::demo_point(p, pose.yaw, size, m.settings.gap),
-                    show_dot: true,
-                });
+                let point = art::demo_point(p, pose.yaw, size, m.settings.gap);
+                cursor = Some(art::Cursor { point, aim: point });
             }
             if pose.action != Action::Yarn {
                 let drop = m.yarn_pos.unwrap_or(Pt(w * 0.79, h * 0.73));
@@ -710,8 +708,10 @@ fn make_stage(m: &Shared, lab: bool) -> gtk::DrawingArea {
             }
         }
         art::draw_cat(c, p, size, m.settings.coat, pose, lab && m.bones, cursor);
-        if !lab && m.stage_pos.is_some() && m.settings.replace {
-            art::pointer_dot(c, m.track.input.point, size, pose);
+        if let Some(cursor) = cursor
+            && (m.stage_pos.is_none() || m.settings.replace)
+        {
+            art::pointer_dot(c, cursor.point, size, pose);
         }
         c.select_font_face("Sans", cairo::FontSlant::Normal, cairo::FontWeight::Bold);
         c.set_font_size(12.3);

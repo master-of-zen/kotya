@@ -101,6 +101,7 @@ impl Runtime {
         let Some(overlay) = &mut self.overlay else {
             return Ok(());
         };
+        let old_point = self.track.input.point;
         if !overlay.poll(&mut self.track, settings, now)? {
             self.track = Track::default();
             return overlay.hide();
@@ -110,7 +111,8 @@ impl Runtime {
         }
         let pose = self.track.advance(now, settings);
         self.model.borrow_mut().current = pose.action;
-        if now - self.last_paint >= 0.06 || !self.track.resting(now) {
+        let marker_moved = settings.replace && self.track.input.point != old_point;
+        if marker_moved || now - self.last_paint >= 0.06 || !self.track.resting(now) {
             overlay.show(&self.track, pose, settings)?;
             self.last_paint = now;
         }

@@ -401,12 +401,7 @@ impl Desktop for Plasma {
             }
         }
         self.queue.dispatch_pending(&mut self.state)?;
-        let hot_spot = if s.movement == Movement::Chase {
-            Part::Marker
-        } else {
-            Part::Cat
-        };
-        let painted = self.state.surfaces[hot_spot as usize]
+        let painted = self.state.surfaces[Part::Marker as usize]
             .as_ref()
             .is_some_and(|s| s.painted);
         self.bridge
@@ -437,8 +432,7 @@ impl Desktop for Plasma {
             };
             let Some((output, tile)) = self.output(part, point, s.size) else {
                 // A straight run can cross empty space between offset monitors.
-                if part == Part::Cat && s.movement == Movement::Chase && point != track.input.point
-                {
+                if part == Part::Cat && point != track.input.point {
                     self.state.surfaces[i] = None;
                     continue;
                 }
