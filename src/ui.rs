@@ -467,7 +467,7 @@ fn settings(m: &Shared, stack: &gtk::Stack) -> (gtk::Box, gtk::Switch) {
         (Movement::Pull, "Stay close as the cursor pulls Kotya along"),
         (
             Movement::Chase,
-            "Run toward the cursor until Kotya catches up",
+            "Run after the cursor and pounce at the end of a long chase",
         ),
     ] {
         let choice = gtk::ToggleButton::with_label(mode.name());
@@ -675,17 +675,18 @@ fn make_stage(m: &Shared, lab: bool) -> gtk::DrawingArea {
         let mut cursor = None;
         if !lab {
             if let Some(pt) = m.stage_pos {
+                let target = m.track.foot_target();
                 p = art::cursor_center(
                     pt,
-                    m.track.input.point,
+                    target,
                     Pt(w, h),
                     size,
                     m.settings.gap,
                     &m.track.left_of_pointer,
                 );
                 cursor = Some(art::Cursor {
-                    point: m.track.input.point,
-                    show_dot: m.settings.replace,
+                    point: target,
+                    show_dot: false,
                 });
             } else if pose.action.is_tap() {
                 // The demonstration buttons use the same spacing as a live click.
@@ -709,6 +710,9 @@ fn make_stage(m: &Shared, lab: bool) -> gtk::DrawingArea {
             }
         }
         art::draw_cat(c, p, size, m.settings.coat, pose, lab && m.bones, cursor);
+        if !lab && m.stage_pos.is_some() && m.settings.replace {
+            art::pointer_dot(c, m.track.input.point, size, pose);
+        }
         c.select_font_face("Sans", cairo::FontSlant::Normal, cairo::FontWeight::Bold);
         c.set_font_size(12.3);
         art::color(c, 0x585267, 1.);
@@ -909,13 +913,7 @@ fn mechanism(m: &Shared) -> Lab {
                 model.borrow_mut().select(a);
             }
         });
-        grid.attach(
-            &b,
-            i as i32 % 2,
-            i as i32 / 2,
-            if a == Action::Yarn { 2 } else { 1 },
-            1,
-        );
+        grid.attach(&b, i as i32 % 2, i as i32 / 2, 1, 1);
         choices.push(b);
     }
     panel.append(&grid);
@@ -955,7 +953,9 @@ fn sheet(
                 art::draw_cat(
                     c,
                     p,
-                    if a == Action::Meow || a.is_tap() {
+                    if a == Action::Pounce {
+                        36.
+                    } else if a == Action::Meow || a.is_tap() {
                         41.
                     } else {
                         53.

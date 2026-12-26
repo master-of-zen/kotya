@@ -60,7 +60,14 @@ for round in 1 2; do
             xdotool mousemove 80 820
             sleep .15
             check_mode 'Run'
-            sleep 1.35
+            for _ in {1..16}; do
+                status=$("$KOTYA_BIN" --status)
+                [[ $status == *Pounce ]] && break
+                sleep .05
+            done
+            echo "$status"
+            [[ $status == *Pounce ]]
+            sleep .5
             check_mode 'Idle'
             xdotool mousemove 1050 720
             sleep 1.45

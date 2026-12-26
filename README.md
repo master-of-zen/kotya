@@ -29,13 +29,13 @@ Preferences live in `$XDG_CONFIG_HOME/kotya/settings.json`, normally `~/.config/
 
 ## Play
 
-Choose **Pull** or **Chase** under **Movement**. Pull keeps Kotya close on a short, springy trail. In Chase, Kotya runs toward the pointer at his own pace and keeps going after you stop moving the mouse. If you click while he's still running, he taps when he catches up.
+Choose **Pull** or **Chase** under **Movement**. Pull keeps Kotya close on a short, springy trail. In Chase, he runs faster the farther he falls behind. After a long sprint he crouches, leaps and lands with both paws at the pointer. Move the mouse midair to dodge him and he'll turn around and chase again. If you click during the chase, he taps when he catches up.
 
 **Cursor gap** sets how much space to leave in front of his paws, relative to his size. The default of 4% puts the dot within a short tap. With a wider gap, Kotya keeps the same short stroke and a gold ripple marks the click. Both movement modes work with the normal arrow or the gold dot. The desktop app remembers your choices.
 
 | Gesture | Cat reaction |
 | --- | --- |
-| Move slowly or quickly | Walk or run in Pull mode, always run in Chase mode |
+| Move slowly or quickly | Walk or run in Pull mode. Run and pounce over longer distances in Chase mode. |
 | Left or right click | Tap forward with the matching paw while his body stays still. Hold to keep the paw down. |
 | Middle click | Raise both paws |
 | Drag with the left button | Carry a ball of yarn |
@@ -45,7 +45,7 @@ Choose **Pull** or **Chase** under **Movement**. Pull keeps Kotya close on a sho
 | Wait | Sit, stretch, curl up and nap. Movement wakes the cat. |
 | An app requests a recognized busy cursor | Show loading dots |
 
-Choose from Midnight, Ginger, Snow, Smoke, Calico and Mocha. Click an action below the playground to try it. **Sprite sheet** samples all 17 animations. Select one to open **Mechanism**, with eight directions, frame stepping, speed controls and an optional joint overlay.
+Choose from Midnight, Ginger, Snow, Smoke, Calico and Mocha. Click an action below the playground to try it. **Sprite sheet** samples all 18 animations. Select one to open **Mechanism**, with eight directions, frame stepping, speed controls and an optional joint overlay.
 
 ![Ginger in the Mechanism view](docs/mechanism.png)
 

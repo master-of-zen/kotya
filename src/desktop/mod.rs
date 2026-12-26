@@ -80,7 +80,7 @@ impl Tile {
                 art::pointer_dot(c, self.local, s.size, pose);
                 return;
             }
-            let lag = track.position - track.input.point;
+            let lag = track.position - track.foot_target();
             let (cat, pointer) = match s.movement {
                 Movement::Pull => (self.local + lag, self.local),
                 Movement::Chase => (self.local, self.local - lag),

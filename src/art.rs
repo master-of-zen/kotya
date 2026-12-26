@@ -1,6 +1,8 @@
 // The rig is projected from a ground plane. All distances are in cat units.
 // One set of joints drives the desktop overlay, the inspector and the sheet.
-use crate::motion::{Action::*, Coat, PAW_CONTACT, PAW_HOLD, Pose, Pt, Settings, smooth};
+use crate::motion::{
+    Action::*, Coat, PAW_CONTACT, PAW_HOLD, Pose, Pt, Settings, TAKEOFF, TOUCHDOWN, smooth,
+};
 use cairo::{Context, Format, ImageSurface, LineCap, LineJoin};
 use std::cell::Cell;
 use std::f64::consts::{PI, TAU};
@@ -491,8 +493,35 @@ pub fn draw_cat(
     };
     let gait = matches!(a, Walk | Run | Yarn);
     let run = a == Run;
+    let pouncing = a == Pounce;
+    let flight = if pouncing {
+        ((t - TAKEOFF) / (TOUCHDOWN - TAKEOFF)).clamp(0., 1.)
+    } else {
+        0.
+    };
+    // A ballistic arc lifts the whole skeleton above its ground shadow.
+    // Keep room for the ears when the chase runs along the top of a screen.
+    let air = 4. * flight * (1. - flight);
+    let elevation = air * (at.1 / scale - 39.).clamp(0., 42.);
+    let crouch = if pouncing {
+        smooth(t / 0.1) * (1. - smooth((t - 0.1) / 0.11))
+    } else {
+        0.
+    };
+    let landing = if pouncing {
+        smooth((t - TOUCHDOWN + 0.09) / 0.13) * (1. - smooth((t - TOUCHDOWN - 0.04) / 0.22))
+    } else {
+        0.
+    };
+    let catch = if pouncing {
+        smooth((t - TOUCHDOWN + 0.21) / 0.21) * (1. - smooth((t - TOUCHDOWN - 0.08) / 0.18))
+    } else {
+        0.
+    };
     let bob = if run {
         4. * (phase * 2.).cos()
+    } else if pouncing {
+        6. * crouch + 6.5 * landing
     } else if gait {
         1.5 * (2. * phase).cos()
     } else {
@@ -502,6 +531,10 @@ pub fn draw_cat(
     // Aim the resting rig before a click so contact never turns the torso.
     let yaw = if cursor.is_some() && matches!(a, Idle | Sit) {
         target.0.atan2(target.1)
+    } else if cursor.is_some() && pouncing {
+        // Turn to put both paws on the marker during descent.
+        let turn = target.0.atan2(target.1) - pose.yaw;
+        pose.yaw + turn.sin().atan2(turn.cos()) * smooth((flight - 0.34) / 0.66)
     } else if cursor.is_some() && a == Stretch && target.0 < 0. {
         // Stretch into free space instead of covering a left-edge pointer.
         pose.yaw.abs()
@@ -515,28 +548,44 @@ pub fn draw_cat(
     let (dx, dy) = yaw.sin_cos();
     let forward = Pt(dx, dy);
     let across = Pt(dy, -dx);
-    let project = |l: f64, w: f64, h: f64| Pt(dx * l + dy * w, 25. + 0.34 * (dy * l - dx * w) - h);
-    let length = 15. + stretch * 6. - curl * 4. - sit * 5.;
-    let hip = project(-length, 0., 19. - bob - 5. * sit - 5. * curl + 5. * stretch);
+    let project = |l: f64, w: f64, h: f64| {
+        Pt(
+            dx * l + dy * w,
+            25. + 0.34 * (dy * l - dx * w) - h - elevation,
+        )
+    };
+    let length = 15. + stretch * 6. - curl * 4. - sit * 5. + 5. * air - 2. * crouch;
+    let pitch = air * (1. - 2. * flight) * 11.;
+    let hip = project(
+        -length,
+        0.,
+        19. - bob - 5. * sit - 5. * curl + 5. * stretch - pitch,
+    );
     let chest = project(
         length,
         0.,
-        19. - bob + 5. * sit - 6. * curl - 10. * stretch + 8. * paw,
+        19. - bob + 5. * sit - 6. * curl - 10. * stretch + 8. * paw + pitch,
     );
     let head = project(
         length + 5. - sit * 7.,
         0.,
-        31. - bob + 6. * sit - 18. * curl - 13. * stretch
-            + 8. * paw
+        31. - bob + 6. * sit - 18. * curl - 13. * stretch + 8. * paw + pitch - 2. * landing
             + arc * f64::from(a == Meow) * 6.,
     );
     let tail0 = hip + Pt(0., -4.);
     let down = (sit + curl + fall).min(1.);
     let swing = (phase + 0.8).sin();
+    let trail = if run {
+        1.
+    } else if pouncing {
+        1. - smooth((t - 0.44) / 0.5)
+    } else {
+        0.
+    };
     let tail_end = tail0
         + Pt(
-            -dx * (if run { 29. } else { 12. }) + dy * (9. + swing * 7.),
-            -39. + swing * 4. + if run { 16. } else { 0. },
+            -dx * (12. + 17. * trail + 8. * air) + dy * (9. + swing * 7.),
+            -39. + swing * 4. + 16. * trail + 12. * air,
         );
     let mut end = tail_end
         .mix(hip + Pt(32., 11.), down)
@@ -544,7 +593,7 @@ pub fn draw_cat(
     if cursor.is_some() {
         end.1 = end.1.max(5. - at.1 / scale);
     }
-    let control = tail0 + Pt(-dx * 15. + dy * 16., -21.);
+    let control = tail0 + Pt(-dx * 15. + dy * 16., -21. + 20. * air);
     let middle = control
         .mix(hip + Pt(20., 16.), down)
         .mix(hip + Pt(17., 20.), curl);
@@ -591,6 +640,26 @@ pub fn draw_cat(
         if front && a == Yarn {
             foot = foot.mix(project(33., side * 9., 8.), 0.85);
         }
+        if pouncing {
+            // Hind legs push off, then tuck under the hips. Both forepaws
+            // reach ahead and plant together before the shoulders settle.
+            if front {
+                let reach = project(length + 21., side * 9., 12. - 6. * dy.max(0.));
+                foot = foot.mix(reach, air);
+                let contact = forward * (target.norm() - 5.).clamp(0., 39.) + across * (side * 6.)
+                    - Pt(0., elevation);
+                foot = foot + (contact - foot).limit(14.) * catch;
+            } else {
+                foot = foot.mix(
+                    project(
+                        -length - 24. + 31. * smooth((flight - 0.31) / 0.64),
+                        side * 8.,
+                        5. + 12. * flight,
+                    ),
+                    air,
+                );
+            }
+        }
         if let Some(tap) = tap.filter(|p| p.leg == i) {
             foot = tap.foot(foot, forward, across * side, target.norm());
         }
@@ -616,10 +685,10 @@ pub fn draw_cat(
         ellipse(
             c,
             Pt(0., 27.),
-            (28. - v * 2.) * (1. - curl * 0.2),
-            8. - v * 0.8,
+            (28. - v * 2.) * (1. - curl * 0.2 - air * 0.35 + landing * 0.12),
+            (8. - v * 0.8) * (1. - 0.32 * air),
         );
-        color(c, 0x382b28, 0.032);
+        color(c, 0x382b28, 0.032 * (1. - air * 0.45));
         c.fill().unwrap();
     }
     c.save().unwrap();
@@ -655,7 +724,11 @@ pub fn draw_cat(
         let draw_head = || {
             c.save().unwrap();
             c.translate(head.0, head.1);
-            let tilt = if a == Meow { 0.14 * arc } else { 0. };
+            let tilt = if a == Meow {
+                0.14 * arc
+            } else {
+                -dx * pitch * 0.032
+            };
             c.rotate(0.23 * curl + dx * bob * 0.018 + tilt);
             let head_yaw = yaw * (1. - curl) - 0.18 * curl;
             let lid = match pose.action {
@@ -664,6 +737,7 @@ pub fn draw_cat(
                     smooth((pose.phase - 0.21) / 0.10) * smooth((PAW_HOLD - pose.phase) / 0.095)
                 }
                 Purr => 1.,
+                Pounce => landing + 0.28 * crouch,
                 _ if curl > 0. => -smooth(curl * 1.55),
                 _ => smooth(stretch * 1.5),
             };
@@ -776,6 +850,17 @@ pub fn draw_cat(
                 let toe = foot + across * (d * 2.9) + forward * 4.1;
                 line(c, &[toe, toe - forward * 1.8], 0.96, pal.detail);
             }
+        }
+    }
+    if pouncing && t >= TOUCHDOWN {
+        let progress = (t - TOUCHDOWN) / (1. - TOUCHDOWN);
+        let spark = (PI * progress).sin();
+        for angle in [0.1_f64, 0.9, PI - 0.9, PI - 0.1] {
+            let ray = Pt(angle.cos(), angle.sin());
+            let start = target + ray * (10. + 5. * progress);
+            let end = start + ray * (6. * spark);
+            line(c, &[start, end], 3.4 * spark, WHITE);
+            line(c, &[start, end], 1.9 * spark, HONEY);
         }
     }
     if tap.is_some() && (PAW_CONTACT..PAW_HOLD).contains(&pose.phase) {
