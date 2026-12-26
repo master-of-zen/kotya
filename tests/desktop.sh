@@ -45,16 +45,18 @@ check_mode(){
 }
 for round in 1 2; do
     movement=Pull
+    face=Classic
     if [[ $round == 2 ]]; then
         movement=Chase
+        face=Starry
         mkdir -p "$XDG_CONFIG_HOME/kotya"
-        printf '%s\n' '{"movement":"Chase","gap":25}' > "$XDG_CONFIG_HOME/kotya/settings.json"
+        printf '%s\n' '{"movement":"Chase","gap":25,"face":"Starry"}' > "$XDG_CONFIG_HOME/kotya/settings.json"
     fi
     "$KOTYA_BIN" &
     pid=$!
     sleep 1.4
     check_mode 'Cat cursor'
-    check_mode "$movement"
+    check_mode "$movement · Midnight · $face"
     if [[ $XDG_SESSION_TYPE == x11 ]]; then
         if [[ $movement == Chase ]]; then
             xdotool mousemove 80 820
@@ -123,6 +125,13 @@ if [[ $XDG_SESSION_TYPE == x11 ]]; then
     pid=$!
     sleep .9
     win=$(xdotool search --onlyvisible --name '^Kotya$' | head -n1)
+    # The face and coat choices are independent and preview-only.
+    xdotool mousemove --window "$win" 700 125 click 1
+    xdotool mousemove --window "$win" 635 256 click 1
+    [[ $("$KOTYA_BIN" --preview --status) == *"Midnight · Cheeky"* ]]
+    xdotool mousemove --window "$win" 558 125 click 1
+    xdotool mousemove --window "$win" 635 178 click 1
+    [[ $("$KOTYA_BIN" --preview --status) == *"Ginger · Cheeky"* ]]
     xdotool mousemove --window "$win" 240 227
     sleep .45
     xdotool mousedown 3

@@ -25,12 +25,11 @@ impl Tray for Menu {
         "Kotya".into()
     }
     fn icon_pixmap(&self) -> Vec<Icon> {
-        let coat = if self.settings.enabled {
-            self.settings.coat
-        } else {
-            Coat::Smoke
-        };
-        let mut image = art::image(64, 64, |c| art::portrait(c, Pt(32., 32.), 62., coat));
+        let mut look = self.settings.look();
+        if !self.settings.enabled {
+            look.coat = Coat::Smoke;
+        }
+        let mut image = art::image(64, 64, |c| art::portrait(c, Pt(32., 32.), 62., look));
         let mut data = image.data().unwrap().to_vec();
         #[cfg(target_endian = "little")]
         for pixel in data.as_chunks_mut::<4>().0 {

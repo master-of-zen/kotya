@@ -135,7 +135,7 @@ impl Runtime {
         if cfg != self.last_config {
             self.save_at = Some(now + 0.25);
             let old = self.last_config;
-            if (old.coat, old.sound, old.enabled) != (cfg.coat, cfg.sound, cfg.enabled)
+            if (old.look(), old.sound, old.enabled) != (cfg.look(), cfg.sound, cfg.enabled)
                 && let Some(tray) = &self.tray
             {
                 tray.update(|t| t.settings = cfg);
@@ -201,11 +201,12 @@ impl Runtime {
             m.current
         };
         format!(
-            "{} · {} · {} · {} · {}\n",
+            "{} · {} · {} · {} · {} · {}\n",
             m.backend,
             mode,
             m.settings.movement.name(),
             m.settings.coat.name(),
+            m.settings.face.name(),
             action.name()
         )
     }

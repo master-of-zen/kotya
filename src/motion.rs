@@ -162,6 +162,36 @@ impl Coat {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Face {
+    #[default]
+    Classic,
+    Button,
+    Happy,
+    Sleepy,
+    Cheeky,
+    Starry,
+}
+impl Face {
+    pub const ALL: [Self; 6] = [
+        Self::Classic,
+        Self::Button,
+        Self::Happy,
+        Self::Sleepy,
+        Self::Cheeky,
+        Self::Starry,
+    ];
+    pub fn name(self) -> &'static str {
+        ["Classic", "Button", "Happy", "Sleepy", "Cheeky", "Starry"][self as usize]
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Look {
+    pub coat: Coat,
+    pub face: Face,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Movement {
     #[default]
     Pull,
@@ -180,6 +210,7 @@ impl Movement {
 #[serde(default)]
 pub struct Settings {
     pub coat: Coat,
+    pub face: Face,
     pub movement: Movement,
     /// Clear space beyond the paws, as a percentage of the cat's size.
     pub gap: f64,
@@ -193,11 +224,18 @@ pub struct Settings {
 impl Settings {
     pub const MIN_GAP: f64 = 4.;
     pub const MAX_GAP: f64 = 40.;
+    pub fn look(&self) -> Look {
+        Look {
+            coat: self.coat,
+            face: self.face,
+        }
+    }
 }
 impl Default for Settings {
     fn default() -> Self {
         Self {
             coat: Coat::Midnight,
+            face: Face::Classic,
             movement: Movement::default(),
             gap: Self::MIN_GAP,
             size: 56.,
@@ -1124,10 +1162,12 @@ mod tests {
     fn old_preferences_keep_their_coat_and_new_options_round_trip() {
         let mut s: Settings = serde_json::from_str(r#"{"coat":"Snow","replace":false}"#).unwrap();
         assert_eq!(s.coat, Coat::Snow);
+        assert_eq!(s.face, Face::Classic);
         assert!(!s.replace);
         assert_eq!(s.movement, Movement::Pull);
         assert_eq!(s.gap, Settings::default().gap);
         s.movement = Movement::Chase;
+        s.face = Face::Cheeky;
         s.gap = 31.;
         let saved = serde_json::to_string(&s).unwrap();
         assert_eq!(serde_json::from_str::<Settings>(&saved).unwrap(), s);

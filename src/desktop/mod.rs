@@ -97,7 +97,7 @@ impl Tile {
                 point: cat + (track.input.point - track.position),
                 aim,
             };
-            art::draw_cat(c, pos, s.size, s.coat, pose, false, Some(cursor));
+            art::draw_cat(c, pos, s.size, s.look(), pose, false, Some(cursor));
         })
     }
 }

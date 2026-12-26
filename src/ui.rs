@@ -296,7 +296,7 @@ impl View {
         window.set_icon_name(Some("org.kotya.Cursor"));
         let header = gtk::HeaderBar::new();
         let logo = drawing(35, 36);
-        logo.set_draw_func(|_, c, _, _| art::portrait(c, Pt(17.5, 18.), 36., Coat::Midnight));
+        logo.set_draw_func(|_, c, _, _| art::portrait(c, Pt(17.5, 18.), 36., Look::default()));
         let brand = row(5);
         brand.append(&logo);
         brand.append(&label("Kotya", "brand"));
@@ -417,48 +417,82 @@ fn slider(
     v.append(&scale);
     v
 }
-fn settings(m: &Shared, stack: &gtk::Stack) -> (gtk::Box, gtk::Switch) {
-    let panel = column(8);
-    panel.add_css_class("panel");
-    panel.set_width_request(227);
-    let config = m.borrow().settings;
-    panel.append(&label("Coat", "heading"));
+
+fn preset_grid<T: Copy + PartialEq + 'static>(
+    m: &Shared,
+    stack: &gtk::Stack,
+    choices: impl IntoIterator<Item = T>,
+    current: T,
+    name: fn(T) -> &'static str,
+    select: fn(&mut Settings, T),
+) -> gtk::Grid {
     let grid = gtk::Grid::builder()
         .column_homogeneous(true)
         .row_spacing(7)
         .column_spacing(7)
         .build();
     let mut group = None;
-    for (i, coat) in Coat::ALL.iter().copied().enumerate() {
+    for (i, value) in choices.into_iter().enumerate() {
         let b = gtk::ToggleButton::new();
-        b.add_css_class("coat");
+        b.add_css_class("preset");
         b.set_group(group.as_ref());
-        b.set_active(config.coat == coat);
-        b.set_tooltip_text(Some(coat.name()));
+        b.set_active(current == value);
+        b.set_cursor_from_name(Some("pointer"));
+        b.set_tooltip_text(Some(name(value)));
         let content = column(1);
         let pic = drawing(43, 38);
+        let model = m.clone();
         pic.set_draw_func(move |_, c, w, h| {
-            art::portrait(c, Pt(w as f64 / 2., h as f64 / 2.), 39., coat)
+            // Show each choice paired with the other currently selected trait.
+            let mut preview = model.borrow().settings;
+            select(&mut preview, value);
+            art::portrait(c, Pt(w as f64 / 2., h as f64 / 2.), 39., preview.look())
         });
         content.append(&pic);
-        content.append(&gtk::Label::new(Some(coat.name())));
+        content.append(&gtk::Label::new(Some(name(value))));
         b.set_child(Some(&content));
         grid.attach(&b, i as i32 % 3, i as i32 / 3, 1, 1);
         let model = m.clone();
         let stack = stack.downgrade();
         b.connect_toggled(move |b| {
             if b.is_active() {
-                model.borrow_mut().settings.coat = coat;
+                let mut m = model.borrow_mut();
+                select(&mut m.settings, value);
+                // Wake the playground preview without sending a desktop action.
+                if !m.in_stage {
+                    m.track = Track::default();
+                }
                 if let Some(stack) = stack.upgrade() {
                     redraw_thumbnails(stack.upcast_ref());
                 }
             }
         });
-        if i == 0 {
-            group = Some(b);
-        }
+        group.get_or_insert(b);
     }
-    panel.append(&grid);
+    grid
+}
+
+fn settings(m: &Shared, stack: &gtk::Stack) -> (gtk::Box, gtk::Switch) {
+    let panel = column(8);
+    panel.add_css_class("panel");
+    panel.set_width_request(227);
+    let config = m.borrow().settings;
+    let presets = gtk::Stack::new();
+    let coats = preset_grid(m, stack, Coat::ALL, config.coat, Coat::name, |s, coat| {
+        s.coat = coat
+    });
+    let faces = preset_grid(m, stack, Face::ALL, config.face, Face::name, |s, face| {
+        s.face = face
+    });
+    presets.add_titled(&coats, Some("coat"), "Coat");
+    presets.add_titled(&faces, Some("face"), "Face");
+    let picker = gtk::StackSwitcher::new();
+    picker.set_stack(Some(&presets));
+    picker.remove_css_class("linked");
+    picker.add_css_class("tabs");
+    picker.set_cursor_from_name(Some("pointer"));
+    panel.append(&picker);
+    panel.append(&presets);
     let modes = row(0);
     modes.add_css_class("tabs");
     modes.set_homogeneous(true);
@@ -591,7 +625,7 @@ fn gestures(m: &Shared) -> gtk::Grid {
                 c,
                 Pt(w as f64 / 2., h as f64 / 2. + y + 2.),
                 if a.is_tap() || a == Meow { 36. } else { 42. },
-                model.borrow().settings.coat,
+                model.borrow().settings.look(),
                 Pose::new(a, phase, yaw),
                 false,
                 None,
@@ -707,7 +741,7 @@ fn make_stage(m: &Shared, lab: bool) -> gtk::DrawingArea {
                 );
             }
         }
-        art::draw_cat(c, p, size, m.settings.coat, pose, lab && m.bones, cursor);
+        art::draw_cat(c, p, size, m.settings.look(), pose, lab && m.bones, cursor);
         if let Some(cursor) = cursor
             && (m.stage_pos.is_none() || m.settings.replace)
         {
@@ -960,7 +994,7 @@ fn sheet(
                     } else {
                         53.
                     },
-                    model.borrow().settings.coat,
+                    model.borrow().settings.look(),
                     Pose::new(a, t, yaw),
                     false,
                     None,

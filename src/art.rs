@@ -1,7 +1,8 @@
 // The rig is projected from a ground plane. All distances are in cat units.
 // One set of joints drives the desktop overlay, the inspector and the sheet.
 use crate::motion::{
-    Action::*, Coat, PAW_CONTACT, PAW_HOLD, Pose, Pt, Settings, TAKEOFF, TOUCHDOWN, smooth,
+    Action::*, Coat, Face, Look, PAW_CONTACT, PAW_HOLD, Pose, Pt, Settings, TAKEOFF, TOUCHDOWN,
+    smooth,
 };
 use cairo::{Context, Format, ImageSurface, LineCap, LineJoin};
 use std::cell::Cell;
@@ -97,29 +98,176 @@ fn head_shape(c: &Context, profile: f64) {
     c.curve_to(-11., 15., -18.8, 10., -17., -2.);
     c.close_path();
 }
-// A dark, round pupil with a colored crescent along its lower edge.
-// Positive lid values make a happy squint, negative ones a sleeping arc.
-fn eye(c: &Context, at: Pt, width: f64, lid: f64, iris: u32, dark_fur: bool) {
-    c.save().unwrap();
-    c.translate(at.0, at.1);
-    c.scale(width, 1.);
+// All presets share the animated squint and the downward sleeping arc.
+fn eye(c: &Context, look: Look, far: bool, lid: f64, iris: u32, dark_fur: bool) {
+    let face = look.face;
+    // The Calico patch runs across the eye. Edge the lighter marks with ink.
+    let patch = look.coat == Coat::Calico && dark_fur;
+    let ink = if dark_fur { 0xffdc8b } else { 0x392333 };
     if lid.abs() > 0.76 {
         c.move_to(-3., lid);
         c.curve_to(-1.6, -2.1 * lid, 1.6, -2.1 * lid, 3., lid);
-        stroke(c, 1.65, if dark_fur { 0xffdc8b } else { 0x392333 });
-    } else {
-        c.scale(1., 1. - lid.abs());
-        let base = if dark_fur { iris } else { 0x2c1921 };
-        oval(c, Pt(0., 0.), 3.65, 3.85, base);
-        oval(c, Pt(0., 0.65), 3.1, 2.9, iris);
-        oval(c, Pt(0., -0.53), 3.15, 3.02, 0x241921);
-        oval(c, Pt(-1.12, -1.47), 1.37, 1.37, WHITE);
-        oval(c, Pt(1.48, 0.97), 0.63, 0.63, WHITE);
+        stroke(c, 1.65, ink);
+        return;
+    }
+    if face == Face::Happy || (face == Face::Cheeky && far) {
+        c.move_to(-3.1, 1.2);
+        c.curve_to(-1.8, -2.85, 1.8, -2.85, 3.1, 1.2);
+        if patch {
+            color(c, INK, 1.);
+            c.set_line_width(3.4);
+            c.stroke_preserve().unwrap();
+        }
+        stroke(c, 2., ink);
+        return;
+    }
+    c.scale(1., 1. - lid.abs());
+    let base = if dark_fur { iris } else { 0x2c1921 };
+    match face {
+        Face::Button => {
+            if patch {
+                oval(c, Pt(0., 0.6), 2.9, 3.35, INK);
+            }
+            oval(c, Pt(0., 0.6), 2.1, 2.55, ink);
+        }
+        Face::Sleepy => {
+            // The upper lid hides the top half of the iris.
+            c.move_to(-3.45, 0.);
+            c.curve_to(-3., 4.8, 3., 4.8, 3.45, 0.);
+            c.close_path();
+            fill(c, if patch { INK } else { base });
+            oval(c, Pt(0., 1.35), 2.55, 1.7, iris);
+            oval(c, Pt(0., 0.7), 1.95, 1.65, 0x241921);
+            line(c, &[Pt(-3.6, 0.), Pt(3.6, 0.)], 1.6, ink);
+        }
+        Face::Starry => {
+            oval(c, Pt(0., 0.), 4.15, 4.35, base);
+            oval(c, Pt(0., 0.48), 3.65, 3.55, iris);
+            oval(c, Pt(0., -0.37), 3.55, 3.58, 0x241921);
+            c.move_to(0., -3.6);
+            c.curve_to(0.7, -1.3, 1., -1., 3.2, -0.35);
+            c.curve_to(1., 0.3, 0.7, 0.6, 0., 2.9);
+            c.curve_to(-0.7, 0.6, -1., 0.3, -3.2, -0.35);
+            c.curve_to(-1., -1., -0.7, -1.3, 0., -3.6);
+            fill(c, WHITE);
+        }
+        _ => {
+            oval(c, Pt(0., 0.), 3.65, 3.85, base);
+            oval(c, Pt(0., 0.65), 3.1, 2.9, iris);
+            oval(c, Pt(0., -0.53), 3.15, 3.02, 0x241921);
+            oval(c, Pt(-1.12, -1.47), 1.37, 1.37, WHITE);
+            oval(c, Pt(1.48, 0.97), 0.63, 0.63, WHITE);
+        }
+    }
+}
+
+// The cheek sits just below the eye. Local x points toward the ear.
+fn cheek(c: &Context, look: Look, at: Pt, width: f64, dark: bool) {
+    c.save().unwrap();
+    c.translate(at.0, at.1);
+    c.scale(width, 1.);
+    let light = matches!(look.coat, Coat::Snow | Coat::Calico | Coat::Ginger);
+    let pink = if light { 0xe85d72 } else { 0xffafb8 };
+    match look.face {
+        Face::Classic => {
+            ellipse(c, Pt::default(), 2.6, 1.28);
+            color(c, if dark { 0xffa5af } else { 0xf58286 }, 0.74);
+            c.fill().unwrap();
+        }
+        Face::Button => {
+            let freckles = if light { 0x9e4837 } else { 0xffcb9c };
+            for p in [Pt(-1.7, 0.), Pt(0.5, 1.25), Pt(1.9, -0.8)] {
+                oval(c, p, 0.83, 0.83, freckles);
+            }
+        }
+        Face::Happy => {
+            oval(c, Pt(0., -0.75), 3.15, 2.55, pink);
+            oval(c, Pt(-0.85, -1.55), 0.85, 0.55, 0xffd4cf);
+        }
+        Face::Sleepy => {
+            let whisker = if light { 0xa86a5f } else { 0xefd2c1 };
+            for y in [-0.9, 1.25] {
+                c.move_to(-2.8, y);
+                c.curve_to(-0.7, y - 0.4, 1.8, y, 3.5, y + 0.8);
+                stroke(c, 1.05, whisker);
+            }
+        }
+        Face::Cheeky => {
+            for x in [-1.65, 0.65] {
+                line(c, &[Pt(x - 0.4, 1.45), Pt(x + 1.4, -0.95)], 1.45, pink);
+            }
+        }
+        Face::Starry => {
+            let gold = if light { 0xc46713 } else { 0xffd249 };
+            c.move_to(1.45, -2.45);
+            for p in [
+                Pt(2.1, -0.65),
+                Pt(3.8, 0.),
+                Pt(2.1, 0.65),
+                Pt(1.45, 2.45),
+                Pt(0.8, 0.65),
+                Pt(-0.9, 0.),
+                Pt(0.8, -0.65),
+            ] {
+                c.line_to(p.0, p.1);
+            }
+            fill(c, gold);
+            oval(c, Pt(-2.4, 1.25), 0.8, 0.8, gold);
+        }
     }
     c.restore().unwrap();
 }
 
-fn face(c: &Context, coat: Coat, pal: &Palette, yaw: f64, lid: f64, meow: f64, rim: bool) {
+fn nose(c: &Context, look: Look, x: f64, profile: f64, meow: f64) {
+    let dark = matches!(look.coat, Coat::Midnight | Coat::Smoke);
+    let pink = if dark { 0xffadad } else { 0x994e4e };
+    c.save().unwrap();
+    c.translate(x, 5.25);
+    if look.face != Face::Classic {
+        c.translate(0., -2.45 * meow);
+        c.scale(1. - 0.28 * profile, 1.);
+    }
+    let rose = if dark { 0xff879e } else { 0xad224c };
+    match look.face {
+        Face::Classic => {
+            c.move_to(-1.15, 0.25);
+            c.line_to(1.15, 0.25);
+            c.line_to(0., 1.4);
+            c.close_path();
+            color(c, pink, 1.);
+            c.fill_preserve().unwrap();
+            stroke(c, 0.91, pink);
+        }
+        Face::Button => oval(c, Pt(0., 0.), 1.7, 1.55, 0x4a2731),
+        Face::Happy => {
+            c.move_to(0., 1.55);
+            c.curve_to(-4.1, -0.55, -1.85, -2.85, 0., -1.1);
+            c.curve_to(1.85, -2.85, 4.1, -0.55, 0., 1.55);
+            fill(c, rose);
+        }
+        Face::Sleepy => line(c, &[Pt(-1.4, 0.45), Pt(1.4, 0.45)], 1.5, pink),
+        Face::Cheeky => {
+            c.move_to(-1.9, -0.55);
+            c.curve_to(-1.4, -1.85, 1.75, -1.65, 1.55, -0.1);
+            c.curve_to(1.25, 1.9, -2.4, 1.15, -1.9, -0.55);
+            fill(c, rose);
+        }
+        Face::Starry => {
+            c.move_to(0., -1.75);
+            c.line_to(2., 0.);
+            c.line_to(0., 1.75);
+            c.line_to(-2., 0.);
+            c.close_path();
+            color(c, HONEY, 1.);
+            c.fill_preserve().unwrap();
+            stroke(c, 0.7, if dark { 0xffe5a8 } else { 0xa25014 });
+        }
+    }
+    c.restore().unwrap();
+}
+
+fn face(c: &Context, look: Look, pal: &Palette, yaw: f64, lid: f64, meow: f64, rim: bool) {
+    let Look { coat, face } = look;
     let (dx, dy) = yaw.sin_cos();
     let profile = dx.abs();
     c.save().unwrap();
@@ -174,44 +322,99 @@ fn face(c: &Context, coat: Coat, pal: &Palette, yaw: f64, lid: f64, meow: f64, r
     }
     if dy > -0.33 {
         let shift = -11.4 * profile;
+        // Keep the profile nose and muzzle visible as long as the near eye.
+        // Equivalent quarter turns can land either side of zero in cos().
+        let near_visible = dy >= -0.2;
         for side in [-1., 1.] {
-            let x = shift + side * 7.35 * (0.15 + 0.85 * dy.max(0.));
-            if (side < 0. && dy < 0.47) || (side > 0. && dy < -0.2) {
+            if (side < 0. && dy < 0.47) || (side > 0. && !near_visible) {
                 continue;
             }
+            // Leave room for the muzzle on profile views and tuck the far
+            // cheek inside the silhouette as the head turns.
+            let mut offset = 7.35 * (0.15 + 0.85 * dy.max(0.));
+            if face != Face::Classic && side > 0. {
+                offset = offset.max(6.35);
+            }
+            let x = shift + side * offset;
             let y = 2.15 + 0.36 * side * profile;
             let w = 1. - profile * (0.22 - side * 0.18);
             let dark = coat == Coat::Midnight || (coat == Coat::Calico && x > 4.);
-            eye(c, Pt(x, y), w, lid, pal.eye, dark);
-            ellipse(c, Pt(x + 2.9 * side, y + 4.8), 2.6 * w, 1.28);
-            color(c, if dark { 0xffa5af } else { 0xf58286 }, 0.74);
-            c.fill().unwrap();
+            c.save().unwrap();
+            c.translate(x, y);
+            c.scale(w, 1.);
+            eye(c, look, side < 0., lid, pal.eye, dark);
+            c.restore().unwrap();
+            let mut cheek_x = x + 2.9 * side;
+            if face != Face::Classic {
+                cheek_x = cheek_x.max(-13.);
+            }
+            cheek(c, look, Pt(cheek_x, y + 4.8), side * w, dark);
+        }
+        if face == Face::Button && near_visible {
+            oval(c, Pt(shift, 7.05), 5.2 - 1.8 * profile, 3.8, 0xffe2c4);
         }
         if meow > 0.02 {
             oval(c, Pt(shift, 9.), 3.6, 4.4 * meow, 0x701f37);
             oval(c, Pt(shift, 9. + 2.0 * meow), 2.6, 1.9 * meow, 0xff8e96);
         } else if profile < 0.9 {
-            let mouth = if coat == Coat::Midnight {
+            let mouth = if coat == Coat::Midnight && face != Face::Button {
                 0xffd2bb
             } else {
                 0x5c3432
             };
-            c.move_to(shift - 2.8, 7.5);
-            c.curve_to(shift - 2.4, 9., shift - 0.6, 8.9, shift, 7.4);
-            c.curve_to(shift + 0.6, 8.9, shift + 2.4, 9., shift + 2.8, 7.5);
-            stroke(c, 1.05, mouth);
-            let nose = if matches!(coat, Coat::Midnight | Coat::Smoke) {
-                0xffadad
+            let awake = smooth(1. + lid);
+            if face == Face::Happy && awake > 0. {
+                c.move_to(shift - 3.6, 7.1);
+                c.curve_to(
+                    shift - 3.4,
+                    7.1 + 6.7 * awake,
+                    shift + 3.4,
+                    7.1 + 6.7 * awake,
+                    shift + 3.6,
+                    7.1,
+                );
+                c.close_path();
+                color(c, 0x701f37, 1.);
+                c.fill_preserve().unwrap();
+                stroke(c, 1., mouth);
+                oval(
+                    c,
+                    Pt(shift, 7.1 + 3.45 * awake),
+                    2.4,
+                    1.45 * awake,
+                    0xff8698,
+                );
+            } else if face == Face::Sleepy {
+                c.move_to(shift - 2.45, 8.);
+                c.curve_to(shift - 1.4, 8.95, shift + 1.4, 8.95, shift + 2.45, 8.);
+                stroke(c, 1.1, mouth);
+            } else if face == Face::Starry && awake > 0. {
+                oval(c, Pt(shift, 9.1), 1.45, 1.6 * awake, mouth);
             } else {
-                0x994e4e
-            };
-            c.move_to(shift - 1.15, 5.5);
-            c.line_to(shift + 1.15, 5.5);
-            c.line_to(shift, 6.65);
-            c.close_path();
-            color(c, nose, 1.);
-            c.fill_preserve().unwrap();
-            stroke(c, 0.91, nose);
+                if face == Face::Cheeky && awake > 0. {
+                    oval(
+                        c,
+                        Pt(shift + 0.7, 8. + 1.5 * awake),
+                        2.25,
+                        3.05 * awake,
+                        0x932d49,
+                    );
+                    oval(
+                        c,
+                        Pt(shift + 0.7, 8. + 1.5 * awake),
+                        1.85,
+                        2.6 * awake,
+                        0xff899e,
+                    );
+                }
+                c.move_to(shift - 2.8, 7.5);
+                c.curve_to(shift - 2.4, 9., shift - 0.6, 8.9, shift, 7.4);
+                c.curve_to(shift + 0.6, 8.9, shift + 2.4, 9., shift + 2.8, 7.5);
+                stroke(c, 1.05, mouth);
+            }
+        }
+        if (profile < 0.9 && meow <= 0.02) || (face != Face::Classic && near_visible) {
+            nose(c, look, shift, profile, meow);
         }
     }
     c.restore().unwrap();
@@ -228,14 +431,14 @@ fn face(c: &Context, coat: Coat, pal: &Palette, yaw: f64, lid: f64, meow: f64, r
     );
     c.restore().unwrap();
 }
-pub fn portrait(c: &Context, at: Pt, diameter: f64, coat: Coat) {
+pub fn portrait(c: &Context, at: Pt, diameter: f64, look: Look) {
     c.save().unwrap();
     c.translate(at.0, at.1 + diameter * 0.09);
     c.scale(diameter / 44., diameter / 44.);
     c.set_line_join(LineJoin::Round);
     c.set_line_cap(LineCap::Round);
     for rim in [true, false] {
-        face(c, coat, &palette(coat), 0., 0., 0., rim);
+        face(c, look, &palette(look.coat), 0., 0., 0., rim);
     }
     c.restore().unwrap();
 }
@@ -453,11 +656,12 @@ pub fn draw_cat(
     c: &Context,
     at: Pt,
     size: f64,
-    coat: Coat,
+    look: Look,
     pose: Pose,
     bones: bool,
     cursor: Option<Cursor>,
 ) {
+    let coat = look.coat;
     let (a, t) = pose.body();
     let scale = size / 80.;
     let tap = Tap::new(pose);
@@ -750,7 +954,7 @@ pub fn draw_cat(
             };
             face(
                 c,
-                coat,
+                look,
                 &pal,
                 head_yaw,
                 lid,
@@ -1020,7 +1224,7 @@ mod tests {
                     c,
                     at,
                     56.,
-                    Coat::Midnight,
+                    Look::default(),
                     Pose::new(Stretch, 0.5, -1.1),
                     false,
                     Some(Cursor { point, aim: point }),
@@ -1096,7 +1300,18 @@ mod tests {
         ] {
             let silhouette = |pose| {
                 let mut frame = image(300, 300, |c| {
-                    draw_cat(c, Pt(150., 150.), 160., Coat::Ginger, pose, false, cursor)
+                    draw_cat(
+                        c,
+                        Pt(150., 150.),
+                        160.,
+                        Look {
+                            coat: Coat::Ginger,
+                            ..Look::default()
+                        },
+                        pose,
+                        false,
+                        cursor,
+                    )
                 });
                 let end = 140 * frame.stride() as usize;
                 frame.data().unwrap()[..end].to_vec()
@@ -1119,7 +1334,7 @@ mod tests {
                     c,
                     Pt(72., 72.),
                     56.,
-                    Coat::Midnight,
+                    Look::default(),
                     Pose::new(Purr, phase, 0.),
                     false,
                     None,
@@ -1130,6 +1345,82 @@ mod tests {
     }
 
     #[test]
+    fn presets_are_distinct_in_the_picker_and_on_desktop_even_during_naps() {
+        use std::collections::HashSet;
+        for coat in Coat::ALL {
+            let mut portraits = HashSet::new();
+            let mut awake = HashSet::new();
+            let mut asleep = HashSet::new();
+            for face in Face::ALL {
+                let look = Look { coat, face };
+                let mut icon = image(43, 38, |c| portrait(c, Pt(21.5, 19.), 39., look));
+                portraits.insert(icon.data().unwrap().to_vec());
+                for (action, seen) in [(Idle, &mut awake), (Nap, &mut asleep)] {
+                    let mut frame = image(96, 96, |c| {
+                        draw_cat(
+                            c,
+                            Pt(48., 48.),
+                            56.,
+                            look,
+                            Pose::new(action, 0.2, 0.),
+                            false,
+                            None,
+                        )
+                    });
+                    seen.insert(frame.data().unwrap().to_vec());
+                }
+            }
+            assert_eq!(portraits.len(), Face::ALL.len(), "{coat:?} picker");
+            assert_eq!(awake.len(), Face::ALL.len(), "{coat:?} desktop");
+            assert_eq!(asleep.len(), Face::ALL.len(), "{coat:?} nap");
+        }
+    }
+    #[test]
+    fn right_facing_profiles_match_in_the_inspector_and_on_desktop() {
+        for preset in Face::ALL {
+            let look = Look {
+                face: preset,
+                ..Look::default()
+            };
+            let render = |yaw| {
+                image(96, 96, |c| {
+                    c.translate(48., 48.);
+                    c.scale(2., 2.);
+                    face(c, look, &palette(look.coat), yaw, 0., 0., false);
+                })
+                .data()
+                .unwrap()
+                .to_vec()
+            };
+            assert!(render(direction(6)) == render(PI / 2.), "{preset:?}");
+        }
+    }
+
+    #[test]
+    fn sleeping_eyes_relax_but_cheeks_and_noses_keep_their_traits() {
+        use std::collections::HashSet;
+        for coat in Coat::ALL {
+            // Sample the closed eyes, cheek and nose in head coordinates.
+            for (x, y, w, h, expected) in [
+                (-12., 0., 24, 3, 1),
+                (6., 5., 9, 5, Face::ALL.len()),
+                (-3., 4., 6, 3, Face::ALL.len()),
+            ] {
+                let mut crops = HashSet::new();
+                for preset in Face::ALL {
+                    let look = Look { coat, face: preset };
+                    let mut crop = image(w * 2, h * 2, |c| {
+                        c.scale(2., 2.);
+                        c.translate(-x, -y);
+                        face(c, look, &palette(coat), 0., -1., 0., false);
+                    });
+                    crops.insert(crop.data().unwrap().to_vec());
+                }
+                assert_eq!(crops.len(), expected, "{coat:?} at {x}, {y}");
+            }
+        }
+    }
+    #[test]
     fn every_pose_and_coat_produces_a_visible_transparent_sprite() {
         for action in Action::ALL {
             for (i, coat) in Coat::ALL.into_iter().enumerate() {
@@ -1138,7 +1429,10 @@ mod tests {
                         c,
                         Pt(72., 72.),
                         54.,
-                        coat,
+                        Look {
+                            coat,
+                            ..Look::default()
+                        },
                         Pose::new(action, 0.46, direction(i)),
                         i % 2 == 0,
                         None,

@@ -23,7 +23,7 @@ Choose **Pause** to restore the arrow. The close button hides the window when a 
 | `kotya --tray` | Start in the tray when available |
 | `kotya --pause`, `kotya --resume` | Switch the overlay off or on |
 | `kotya --toggle` | Toggle it from a desktop shortcut |
-| `kotya --status` | Print the backend, pointer mode, movement, coat and current action |
+| `kotya --status` | Print the backend, pointer mode, movement, coat, face and current action |
 
 Preferences live in `$XDG_CONFIG_HOME/kotya/settings.json`, normally `~/.config/kotya/settings.json`. Preview mode leaves them unchanged. To remove a local installation, quit and run the same installer with `--remove`. Preferences are kept.
 
@@ -47,9 +47,17 @@ In both modes, the pointer can move up to 10 pixels around a resting cat or 24 p
 | Wait | Sit, stretch, curl up and nap. A small nudge lets him sleep. |
 | An app requests a recognized busy cursor | Show loading dots |
 
-Choose from Midnight, Ginger, Snow, Smoke, Calico and Mocha. Click an action below the playground to try it. **Sprite sheet** samples all 18 animations. Select one to open **Mechanism**, with eight directions, frame stepping, speed controls and an optional joint overlay.
+Click an action below the playground to try it. **Sprite sheet** samples all 18 animations. Select one to open **Mechanism**, with eight directions, frame stepping, speed controls and an optional joint overlay.
 
 ![Ginger in the Mechanism view](docs/mechanism.png)
+
+## Choose a face
+
+In **Playground**, switch between **Coat** and **Face** above the portraits. Each thumbnail shows how the choice looks with your other selection. Mix six coats with six faces for 36 combinations. Classic keeps Kotya's original look.
+
+Each face has its own eyes, cheeks, nose and mouth. Kotya keeps his features as he blinks, taps, pounces, meows and sleeps. The desktop app remembers both choices and uses them for the tray icon too. In `--preview` you can try every combination without changing your saved cat.
+
+![All six faces on each coat](docs/faces.png)
 
 ## Linux support
 
