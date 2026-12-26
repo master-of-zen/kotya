@@ -1,0 +1,260 @@
+#[cfg(feature = "plasma")]
+mod plasma;
+mod x11;
+use crate::{art, motion::*};
+use anyhow::Result;
+
+pub trait Desktop {
+    fn name(&self) -> &'static str;
+    fn poll(&mut self, track: &mut Track, s: &Settings, now: f64) -> Result<bool>;
+    fn show(&mut self, track: &Track, pose: Pose, s: &Settings) -> Result<()>;
+    fn hide(&mut self) -> Result<()>;
+}
+
+pub fn open() -> Result<Box<dyn Desktop>> {
+    if std::env::var_os("WAYLAND_DISPLAY").is_some()
+        || std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland")
+    {
+        #[cfg(feature = "plasma")]
+        return Ok(Box::new(plasma::Plasma::new()?));
+        #[cfg(not(feature = "plasma"))]
+        anyhow::bail!("This build supports X11 only. Rebuild with the plasma feature.");
+    }
+    Ok(Box::new(x11::X11::new()?))
+}
+
+// A chasing cat can be an entire monitor away from the hot spot. Keep both
+// surfaces small and click-through, even for a multi-monitor chase.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Cat,
+    Marker,
+}
+impl Part {
+    const ALL: [Self; 2] = [Self::Cat, Self::Marker];
+    fn anchor(self, track: &Track, s: &Settings) -> Option<Pt> {
+        match self {
+            Self::Cat if s.movement == Movement::Chase => Some(track.position),
+            Self::Cat => Some(track.input.point),
+            Self::Marker if s.movement == Movement::Chase && s.replace => Some(track.input.point),
+            Self::Marker => None,
+        }
+    }
+    fn tile(self, point: Pt, origin: Pt, dimensions: Pt, size: f64, scale: i32) -> Tile {
+        let side = match self {
+            Self::Cat => (size * 3.6).ceil() as i32 + 12,
+            Self::Marker => 14,
+        };
+        let local = point - origin;
+        let corner = |coord: f64, limit: f64| {
+            (coord - side as f64 / 2.)
+                .round()
+                .clamp(0., (limit - side as f64).max(0.)) as i32
+        };
+        let left = corner(local.0, dimensions.0);
+        let top = corner(local.1, dimensions.1);
+        Tile {
+            part: self,
+            left,
+            top,
+            side,
+            scale,
+            local: local - Pt(left as f64, top as f64),
+        }
+    }
+}
+struct Tile {
+    part: Part,
+    left: i32,
+    top: i32,
+    side: i32,
+    scale: i32,
+    local: Pt,
+}
+impl Tile {
+    fn render(&self, track: &Track, pose: Pose, s: &Settings) -> cairo::ImageSurface {
+        let pixel = self.side * self.scale;
+        art::image(pixel, pixel, |c| {
+            c.scale(self.scale as f64, self.scale as f64);
+            if self.part == Part::Marker {
+                art::pointer_dot(c, self.local, s.size, pose);
+                return;
+            }
+            let lag = track.position - track.input.point;
+            let (cat, pointer) = match s.movement {
+                Movement::Pull => (self.local + lag, self.local),
+                Movement::Chase => (self.local, self.local - lag),
+            };
+            let pos = art::cursor_center(
+                cat,
+                pointer,
+                Pt(self.side.into(), self.side.into()),
+                s.size,
+                s.gap,
+            );
+            let cursor = art::Cursor {
+                point: pointer,
+                show_dot: s.replace && s.movement == Movement::Pull,
+            };
+            art::draw_cat(c, pos, s.size, s.coat, pose, false, Some(cursor));
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn chase_surfaces_follow_their_own_monitors_and_scales() {
+        let mut track = Track::default();
+        let mut s = Settings {
+            movement: Movement::Chase,
+            ..Default::default()
+        };
+        track.feed(
+            Sample {
+                point: Pt(-500., 400.),
+                ..Default::default()
+            },
+            0.,
+            15.,
+        );
+        track.feed(
+            Sample {
+                point: Pt(1900., 800.),
+                ..Default::default()
+            },
+            0.01,
+            15.,
+        );
+        let pose = track.advance(0.02, &s);
+        for (part, origin, scale, expected) in [
+            (Part::Cat, Pt(-1920., 0.), 1, track.position),
+            (Part::Marker, Pt(0., 0.), 2, track.input.point),
+        ] {
+            let point = part.anchor(&track, &s).unwrap();
+            let tile = part.tile(point, origin, Pt(1920., 1080.), s.size, scale);
+            assert!(
+                (tile.local + Pt(tile.left.into(), tile.top.into()) + origin - expected).norm()
+                    < 1e-6
+            );
+            let mut pixels = tile.render(&track, pose, &s);
+            assert!(pixels.data().unwrap().contains(&255));
+            assert!(tile.side < 250);
+        }
+        s.replace = false;
+        assert!(Part::Marker.anchor(&track, &s).is_none());
+    }
+    #[test]
+    fn both_taps_land_on_the_pointer_even_with_lag_and_edge_clamping() {
+        let origin = Pt(-1920., 0.);
+        let screen = Pt(1920., 1080.);
+        for (size, scale) in [(28., 3), (56., 1), (112., 2)] {
+            for p in [origin, Pt(-1., 1079.), Pt(-900., 540.), Pt(-801., 13.)] {
+                let tile = Part::Cat.tile(p, origin, screen, size, scale);
+                for replace in [true, false] {
+                    let s = Settings {
+                        size,
+                        replace,
+                        ..Default::default()
+                    };
+                    for (buttons, action) in [(1, Action::Left), (2, Action::Right)] {
+                        let mut track = Track::default();
+                        track.feed(
+                            Sample {
+                                point: p,
+                                buttons,
+                                ..Default::default()
+                            },
+                            0.,
+                            15.,
+                        );
+                        track.position = p + Pt(0.65, -0.45) * size;
+                        let pose = track.advance(0.15, &s);
+                        assert_eq!(pose.action, action);
+                        let mut image = tile.render(&track, pose, &s);
+                        let stride = image.stride() as usize;
+                        let data = image.data().unwrap();
+                        let x = tile.local.0 as usize * scale as usize;
+                        let y = tile.local.1 as usize * scale as usize;
+                        let pixel = |x: usize| {
+                            let i = y * stride + x * 4;
+                            u32::from_ne_bytes(data[i..i + 4].try_into().unwrap())
+                        };
+                        // Check the actual center with the dot hidden as well.
+                        // At the smallest size, the entire outer rim is antialiased.
+                        let mut bare = tile.render(
+                            &track,
+                            pose,
+                            &Settings {
+                                replace: false,
+                                ..s
+                            },
+                        );
+                        let center = y * stride + x * 4;
+                        let fur = bare.data().unwrap();
+                        assert_eq!(
+                            u32::from_ne_bytes(fur[center..center + 4].try_into().unwrap()),
+                            0xff0e0e14,
+                            "{size} {p:?} {replace} {action:?}"
+                        );
+                        if replace {
+                            // The small gold center is antialiased at 1×.
+                            let [_, r, g, b] = pixel(x).to_be_bytes();
+                            assert!(r > 230 && (175..215).contains(&g) && b < 85);
+                        } else {
+                            assert_eq!(pixel(x), 0xff0e0e14);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hot_spot_tracks_the_pointer_across_edges_and_scaled_outputs() {
+        for p in [Pt(-1920., 0.), Pt(-1., 1079.), Pt(-603., 550.)] {
+            let origin = Pt(-1920., 0.);
+            let tile = Part::Cat.tile(p, origin, Pt(1920., 1080.), 56., 2);
+            assert_eq!(
+                tile.local + Pt(tile.left.into(), tile.top.into()) + origin,
+                p
+            );
+            assert!(
+                tile.left >= 0
+                    && tile.left + tile.side <= 1920
+                    && tile.top >= 0
+                    && tile.top + tile.side <= 1080
+            );
+            let mut track = Track::default();
+            track.feed(
+                Sample {
+                    point: p,
+                    ..Sample::default()
+                },
+                0.,
+                15.,
+            );
+            let mut image = tile.render(
+                &track,
+                Pose::new(Action::Walk, 0.25, 0.),
+                &Settings::default(),
+            );
+            let stride = image.stride() as usize;
+            let i = tile.local.1 as usize * 2 * stride + tile.local.0 as usize * 8;
+            let data = image.data().unwrap();
+            assert_eq!(
+                u32::from_ne_bytes(data[i..i + 4].try_into().unwrap()),
+                0xffffca41
+            );
+            // The hot spot can itself occupy a corner. The rest of the tile must be transparent.
+            let empty = data
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| **p == [0; 4])
+                .count();
+            assert!(empty > data.len() / 8);
+        }
+    }
+}

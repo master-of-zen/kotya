@@ -1,0 +1,715 @@
+use serde::{Deserialize, Serialize};
+use std::f64::consts::TAU;
+use std::ops::{Add, Mul, Sub};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Pt(pub f64, pub f64);
+impl Add for Pt {
+    type Output = Self;
+    fn add(self, rhs: Self) -> Self {
+        Self(self.0 + rhs.0, self.1 + rhs.1)
+    }
+}
+impl Sub for Pt {
+    type Output = Self;
+    fn sub(self, rhs: Self) -> Self {
+        Self(self.0 - rhs.0, self.1 - rhs.1)
+    }
+}
+impl Mul<f64> for Pt {
+    type Output = Self;
+    fn mul(self, s: f64) -> Self {
+        Self(self.0 * s, self.1 * s)
+    }
+}
+impl Pt {
+    pub fn norm(self) -> f64 {
+        self.0.hypot(self.1)
+    }
+    pub fn mix(self, other: Self, t: f64) -> Self {
+        self + (other - self) * t
+    }
+    pub fn limit(self, length: f64) -> Self {
+        self * (length / self.norm().max(length))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    Idle,
+    Walk,
+    Run,
+    Sit,
+    Loading,
+    Lie,
+    Nap,
+    Wake,
+    Left,
+    Right,
+    Both,
+    Tumble,
+    Purr,
+    Stretch,
+    Meow,
+    Roll,
+    Yarn,
+}
+impl Action {
+    pub fn is_tap(self) -> bool {
+        matches!(self, Self::Left | Self::Right)
+    }
+    pub const ALL: [Self; 17] = {
+        use Action::*;
+        [
+            Idle, Walk, Run, Sit, Loading, Lie, Nap, Wake, Left, Right, Both, Tumble, Purr,
+            Stretch, Meow, Roll, Yarn,
+        ]
+    };
+    pub fn name(self) -> &'static str {
+        [
+            "Idle",
+            "Walk",
+            "Run",
+            "Sit",
+            "Loading",
+            "Lie down",
+            "Sleep",
+            "Wake up",
+            "Left paw",
+            "Right paw",
+            "Both paws",
+            "Spin & fall",
+            "Purr & turn",
+            "Stretch",
+            "Meow",
+            "Roll",
+            "Drag yarn",
+        ][self as usize]
+    }
+    pub fn duration(self) -> f64 {
+        [
+            3.2, 0.82, 0.48, 1.8, 1.2, 0.95, 3.2, 0.84, 0.36, 0.36, 0.46, 1.52, 2.1, 1.6, 1.1,
+            0.54, 0.72,
+        ][self as usize]
+    }
+    pub fn frames(self) -> usize {
+        (self.duration() * 24.).round() as usize
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Pose {
+    pub action: Action,
+    pub phase: f64,
+    pub yaw: f64,
+    pub reverse: bool,
+    // A single paw has its own clock, independent of the standing or sitting rig.
+    planted: Option<(Action, f64)>,
+}
+impl Pose {
+    pub fn new(action: Action, phase: f64, yaw: f64) -> Self {
+        Self {
+            action,
+            phase: phase.clamp(0., 1.),
+            yaw,
+            reverse: false,
+            planted: action.is_tap().then_some((Action::Idle, 0.)),
+        }
+    }
+    pub fn body(self) -> (Action, f64) {
+        self.planted.unwrap_or((self.action, self.phase))
+    }
+    fn tap(mut self, action: Action, phase: f64) -> Self {
+        self.planted = Some((self.action, self.phase));
+        self.action = action;
+        self.phase = phase;
+        self
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Sample {
+    pub point: Pt,
+    pub buttons: i32, // left, right, middle as bits 0, 1, 2
+    pub wheel: i32,
+    pub busy: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Coat {
+    #[default]
+    Midnight,
+    Ginger,
+    Snow,
+    Smoke,
+    Calico,
+    Mocha,
+}
+impl Coat {
+    pub const ALL: [Self; 6] = [
+        Self::Midnight,
+        Self::Ginger,
+        Self::Snow,
+        Self::Smoke,
+        Self::Calico,
+        Self::Mocha,
+    ];
+    pub fn name(self) -> &'static str {
+        ["Midnight", "Ginger", "Snow", "Smoke", "Calico", "Mocha"][self as usize]
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Movement {
+    #[default]
+    Pull,
+    Chase,
+}
+impl Movement {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Pull => "Pull",
+            Self::Chase => "Chase",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub coat: Coat,
+    pub movement: Movement,
+    /// Clear space beyond the paws, as a percentage of the cat's size.
+    pub gap: f64,
+    pub size: f64,
+    pub replace: bool,
+    pub sound: bool,
+    pub volume: f64,
+    pub sleep_after: f64,
+    pub enabled: bool,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            coat: Coat::Midnight,
+            movement: Movement::default(),
+            gap: 18.,
+            size: 56.,
+            replace: true,
+            sound: false,
+            volume: 0.45,
+            sleep_after: 15.,
+            enabled: true,
+        }
+    }
+}
+
+pub fn smooth(t: f64) -> f64 {
+    let x = t.clamp(0., 1.);
+    x * x * (3. - 2. * x)
+}
+
+// Hold at the end of contact, so a short click and a long press share the
+// same approach and return. A release before contact still plays the tap.
+pub const PAW_HOLD: f64 = 0.56;
+
+/// Detect direction reversals over a short series of substantial strokes.
+/// A long straight sweep must never be interpreted as a shake.
+#[derive(Default)]
+struct Shake {
+    start: Pt,
+    leg: Pt,
+    turns: usize,
+    last_turn: f64,
+    distance: f64,
+    cooldown: f64,
+}
+impl Shake {
+    fn moved(&mut self, point: Pt, now: f64) -> Option<Action> {
+        if now < self.cooldown || now - self.last_turn > 0.26 {
+            self.start = point;
+            self.leg = Pt::default();
+            self.turns = 0;
+            self.last_turn = now;
+            self.distance = 0.;
+            return None;
+        }
+        let d = point - self.start;
+        if d.norm() < 12. {
+            return None;
+        }
+        self.start = point;
+        if d.0 * self.leg.0 + d.1 * self.leg.1 < -0.55 * d.norm() * self.leg.norm() {
+            self.turns += 1;
+            self.last_turn = now;
+        }
+        self.leg = d;
+        self.distance += d.norm();
+        if self.turns >= 4 {
+            let hard = self.distance > 400.;
+            self.cooldown = now + 1.8;
+            return Some(if hard { Action::Tumble } else { Action::Purr });
+        }
+        None
+    }
+}
+
+#[derive(Default)]
+pub struct Track {
+    pub input: Sample,
+    pub position: Pt,
+    pub ready: bool,
+    last_frame: f64,
+    last_action: f64,
+    still_since: f64,
+    speed: f64,
+    stride: f64,
+    yaw: f64,
+    down: Pt,
+    dragging: bool,
+    shake: Shake,
+    reaction: Option<(Action, f64)>,
+    reverse: bool,
+    pub sound: Option<Action>,
+}
+impl Track {
+    pub fn play(&mut self, action: Action, now: f64) {
+        self.reaction = Some((action, now));
+        self.last_action = now;
+        if !action.is_tap() {
+            self.still_since = now;
+        }
+        self.reverse = false;
+        if matches!(action, Action::Meow | Action::Purr) {
+            self.sound = Some(action);
+        }
+    }
+    pub fn feed(&mut self, input: Sample, now: f64, sleep_after: f64) {
+        let d = input.point - self.input.point;
+        let pressed = input.buttons & !self.input.buttons;
+        if !self.ready {
+            self.position = input.point;
+            self.last_frame = now;
+            self.last_action = now;
+            self.still_since = now;
+            self.ready = true;
+            self.shake = Shake {
+                start: input.point,
+                last_turn: now,
+                ..Default::default()
+            };
+        } else if d.norm() > 0.01 {
+            self.still_since = now;
+            if now - self.last_action > sleep_after && pressed == 0 {
+                self.play(Action::Wake, now);
+            }
+            if input.buttons == 0
+                && let Some(action) = self.shake.moved(input.point, now)
+            {
+                self.play(action, now);
+            }
+            self.last_action = now;
+        }
+        if input.buttons != self.input.buttons || input.busy {
+            self.last_action = now;
+        }
+        if self.input.buttons != 0
+            && input.buttons == 0
+            && let Some((a @ (Action::Left | Action::Right | Action::Both), start)) =
+                &mut self.reaction
+        {
+            *start = start.max(now - PAW_HOLD * a.duration());
+        }
+        if pressed != 0 {
+            self.down = input.point;
+            self.play(
+                match input.buttons {
+                    1 => Action::Left,
+                    2 => Action::Right,
+                    _ => Action::Both,
+                },
+                now,
+            );
+        }
+        if input.buttons & 1 == 0 {
+            self.dragging = false;
+        } else if (self.down - input.point).norm() > 7. {
+            self.dragging = true;
+            if matches!(self.reaction, Some((Action::Left, _))) {
+                self.reaction = None;
+            }
+        }
+        if input.wheel != 0 {
+            if !matches!(self.reaction, Some((Action::Roll, t)) if now - t < Action::Roll.duration() * 0.82)
+            {
+                self.play(Action::Roll, now);
+                self.reverse = input.wheel < 0;
+            }
+            self.last_action = now;
+        }
+        self.input = input;
+    }
+    pub fn advance(&mut self, now: f64, settings: &Settings) -> Pose {
+        use Action::*;
+        let dt = (now - self.last_frame).clamp(0., 0.1);
+        // A click counts as activity for sleep, but must not restart the
+        // idle cycle, turn the cat or make a seated cat stand up.
+        if self.reaction.is_some_and(|(a, _)| a.is_tap()) && !self.dragging {
+            self.still_since = now - (self.last_frame - self.still_since).max(0.);
+        }
+        self.last_frame = now;
+        let delta = self.input.point - self.position;
+        let chasing = settings.movement == Movement::Chase;
+        let previous = self.position;
+        match settings.movement {
+            Movement::Pull => {
+                // The cursor pulls a short, elastic tether.
+                let (rate, length) = if settings.replace {
+                    (25., 0.75)
+                } else {
+                    (13., 1.65)
+                };
+                self.position =
+                    self.input.point - (delta * (-dt * rate).exp()).limit(settings.size * length);
+            }
+            Movement::Chase => {
+                // Travel the actual distance, including after the mouse stops.
+                let step = (610. + 3. * settings.size) * dt;
+                self.position = if delta.norm() <= step {
+                    self.input.point
+                } else {
+                    self.position + delta.limit(step)
+                };
+                if self.position != self.input.point {
+                    self.still_since = now;
+                    self.last_action = now;
+                }
+            }
+        }
+        let velocity = ((self.position - previous).norm() / dt.max(0.001)).min(2400.);
+        self.speed += (velocity - self.speed) * (1. - (-dt * 18.).exp());
+        let run = self.speed > 480.;
+        if delta.norm() > if chasing { 0.01 } else { 1. } {
+            let angle = delta.0.atan2(delta.1) - self.yaw;
+            self.yaw +=
+                angle.sin().atan2(angle.cos()) * if chasing { 1. } else { 1. - (-dt * 30.).exp() };
+        }
+        self.stride = (self.stride + dt * (0.9 + self.speed / 350.).min(3.6)).fract();
+        let idle = now - self.last_action;
+        let still = now - self.still_since;
+        let front = self.yaw.sin().atan2(self.yaw.cos()) * (1. - smooth((still - 0.38) / 0.55));
+        let rest = if still >= 2.8 {
+            Pose::new(Sit, ((still - 2.8) / Sit.duration()).fract(), -0.25)
+        } else {
+            Pose::new(Idle, (still / Idle.duration()).fract(), front)
+        };
+        if self.dragging {
+            return Pose::new(Yarn, self.stride, self.yaw);
+        }
+        if let Some((action, t)) = self.reaction {
+            if chasing && action.is_tap() && self.position != self.input.point {
+                // Keep even a very short click until the paw is in reach.
+                self.reaction = Some((action, now));
+                return Pose::new(Run, self.stride, self.yaw);
+            }
+            let mut phase = (now - t) / action.duration();
+            if self.input.buttons != 0 && matches!(action, Left | Right | Both) {
+                phase = phase.min(PAW_HOLD);
+            }
+            if phase < 1. {
+                if action.is_tap() {
+                    return rest.tap(action, phase);
+                }
+                let mut pose = Pose::new(
+                    action,
+                    phase,
+                    match action {
+                        Both | Meow => 0.,
+                        Wake | Stretch => -0.9,
+                        _ => front,
+                    },
+                );
+                pose.reverse = self.reverse;
+                return pose;
+            }
+            self.reaction = None;
+        }
+        if self.input.busy {
+            return Pose::new(Loading, (now / Loading.duration()).fract(), -0.35);
+        }
+        if chasing && delta.norm() > 0.01 {
+            return Pose::new(Run, self.stride, self.yaw);
+        }
+        if !chasing && (self.speed > 22. || delta.norm() > 1.5) {
+            return Pose::new(if run { Run } else { Walk }, self.stride, self.yaw);
+        }
+        if self.input.buttons != 0 {
+            return match self.input.buttons {
+                1 => rest.tap(Left, PAW_HOLD),
+                2 => rest.tap(Right, PAW_HOLD),
+                _ => Pose::new(Both, PAW_HOLD, 0.),
+            };
+        }
+        let bed = settings.sleep_after;
+        if idle >= bed {
+            return Pose::new(Nap, ((idle - bed) / Nap.duration()).fract(), -0.8);
+        }
+        if idle >= bed - Lie.duration() {
+            return Pose::new(Lie, (idle - bed + Lie.duration()) / Lie.duration(), -0.8);
+        }
+        if (5.0..5. + Stretch.duration()).contains(&idle) && bed > 8. {
+            return Pose::new(Stretch, (idle - 5.) / Stretch.duration(), -1.1);
+        }
+        rest
+    }
+    pub fn resting(&self, now: f64) -> bool {
+        self.reaction.is_none() && now - self.last_action > 1. && !self.input.busy
+    }
+}
+pub fn direction(i: usize) -> f64 {
+    -TAU * i as f64 / 8.
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn stationary() -> Track {
+        let mut tr = Track::default();
+        tr.feed(Sample::default(), 0., 15.);
+        tr
+    }
+    fn sample(x: f64, buttons: i32) -> Sample {
+        Sample {
+            point: Pt(x, 0.),
+            buttons,
+            ..Sample::default()
+        }
+    }
+    #[test]
+    fn short_click_between_frames_keeps_correct_paw() {
+        for (buttons, expected) in [
+            (1, Action::Left),
+            (2, Action::Right),
+            (4, Action::Both),
+            (3, Action::Both),
+        ] {
+            let mut tr = stationary();
+            tr.feed(sample(0., buttons), 0.1, 15.);
+            tr.feed(sample(0., 0), 0.101, 15.);
+            assert_eq!(tr.advance(0.17, &Settings::default()).action, expected);
+            assert_eq!(tr.advance(1., &Settings::default()).action, Action::Idle);
+        }
+    }
+    #[test]
+    fn hold_keeps_the_paw_down_and_release_finishes_the_tap() {
+        let settings = Settings::default();
+        for (button, action) in [(1, Action::Left), (2, Action::Right)] {
+            let mut tr = stationary();
+            tr.feed(sample(0., button), 0.1, 15.);
+            for time in [0.32, 0.45, 0.6, 5.] {
+                let pose = tr.advance(time, &settings);
+                assert_eq!((pose.action, pose.phase), (action, PAW_HOLD));
+            }
+            tr.feed(sample(0., 0), 5.1, 15.);
+            let release = tr.advance(5.16, &settings);
+            assert_eq!(release.action, action);
+            assert!(release.phase > PAW_HOLD && release.phase < 1.);
+            assert_eq!(tr.advance(5.4, &settings).action, Action::Idle);
+        }
+    }
+    #[test]
+    fn tapping_preserves_the_stance_and_facing_through_release() {
+        let settings = Settings::default();
+        for (start, stance) in [(0.61, Action::Idle), (3.12, Action::Sit)] {
+            for (button, action) in [(1, Action::Left), (2, Action::Right)] {
+                let mut tr = stationary();
+                tr.yaw = 1.1;
+                let before = tr.advance(start, &settings);
+                assert_eq!(before.action, stance);
+                assert_ne!(before.yaw, 0.);
+                tr.feed(sample(0., button), start + 0.01, 15.);
+                for dt in [0.06, 0.16, 1., 1.08, 1.25] {
+                    if dt == 1.08 {
+                        tr.feed(sample(0., 0), start + 1.02, 15.);
+                    }
+                    let pose = tr.advance(start + dt, &settings);
+                    assert_eq!(pose.action, if dt < 1.25 { action } else { stance });
+                    assert_eq!(pose.body().0, stance);
+                    assert!((pose.body().1 - before.phase).abs() < 1e-9);
+                    assert!((pose.yaw - before.yaw).abs() < 1e-9);
+                }
+            }
+        }
+    }
+    #[test]
+    fn finishing_a_short_drag_does_not_replay_the_tap() {
+        let mut tr = stationary();
+        tr.feed(sample(0., 1), 0.1, 15.);
+        tr.feed(sample(12., 1), 0.12, 15.);
+        assert_eq!(tr.advance(0.13, &Settings::default()).action, Action::Yarn);
+        tr.feed(sample(12., 0), 0.14, 15.);
+        assert_ne!(tr.advance(0.15, &Settings::default()).action, Action::Left);
+    }
+    #[test]
+    fn drag_requires_displacement_and_left_button() {
+        let mut tr = stationary();
+        for (i, (x, b, want)) in [
+            (1., 1, false),
+            (6., 1, false),
+            (15., 1, true),
+            (15., 0, false),
+            (30., 2, false),
+            (90., 2, false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            tr.feed(sample(x, b), i as f64 / 10., 15.);
+            assert_eq!(tr.dragging, want);
+        }
+    }
+    #[test]
+    fn scroll_respects_direction_and_repeated_events_dont_freeze_a_roll() {
+        for wheel in [-1, 1] {
+            let mut tr = stationary();
+            for i in 1..=5 {
+                tr.feed(
+                    Sample {
+                        wheel,
+                        ..Sample::default()
+                    },
+                    i as f64 * 0.05,
+                    15.,
+                );
+            }
+            let pose = tr.advance(0.29, &Settings::default());
+            assert_eq!(pose.action, Action::Roll);
+            assert_eq!(pose.reverse, wheel < 0);
+            assert!(pose.phase > 0.4);
+        }
+    }
+    #[test]
+    fn directional_reversals_distinguish_shakes_from_a_sweep() {
+        for (amplitude, expected) in [(24., Action::Purr), (100., Action::Tumble)] {
+            let mut tr = stationary();
+            for i in 1..=5 {
+                tr.feed(sample((i % 2) as f64 * amplitude, 0), 0.055 * i as f64, 15.);
+            }
+            assert_eq!(tr.advance(0.3, &Settings::default()).action, expected);
+        }
+        let mut tr = stationary();
+        for i in 1..=12 {
+            tr.feed(sample(i as f64 * 155., 0), i as f64 * 0.03, 15.);
+        }
+        assert!(tr.reaction.is_none());
+    }
+    #[test]
+    fn cat_rests_then_wakes_on_first_move() {
+        let mut tr = stationary();
+        let s = Settings::default();
+        for (t, expected) in [
+            (0.1, Action::Idle),
+            (3., Action::Sit),
+            (5.2, Action::Stretch),
+            (14.5, Action::Lie),
+            (15.1, Action::Nap),
+        ] {
+            assert_eq!(tr.advance(t, &s).action, expected);
+        }
+        tr.feed(sample(45., 0), 15.7, 15.);
+        assert_eq!(tr.advance(15.71, &s).action, Action::Wake);
+    }
+    #[test]
+    fn loading_and_volume_reactions_have_priority() {
+        let mut tr = stationary();
+        tr.feed(
+            Sample {
+                busy: true,
+                ..Sample::default()
+            },
+            2.,
+            15.,
+        );
+        assert_eq!(
+            tr.advance(2.1, &Settings::default()).action,
+            Action::Loading
+        );
+        tr.play(Action::Meow, 2.2);
+        assert_eq!(tr.advance(2.3, &Settings::default()).action, Action::Meow);
+        assert_eq!(tr.sound.take(), Some(Action::Meow));
+        assert_eq!(tr.sound, None);
+    }
+    #[test]
+    fn speed_changes_gait_and_cursor_lag_is_bounded() {
+        for (dx, want) in [(2., Action::Walk), (18., Action::Run)] {
+            let mut tr = stationary();
+            let s = Settings::default();
+            for i in 1..24 {
+                let t = i as f64 / 60.;
+                tr.feed(sample(i as f64 * dx, 0), t, 15.);
+                tr.advance(t, &s);
+                assert!((tr.position - tr.input.point).norm() <= s.size * 0.75 + 1e-6);
+            }
+            assert_eq!(tr.advance(0.4, &s).action, want);
+        }
+    }
+
+    #[test]
+    fn chase_runs_to_the_pointer_after_a_jump_and_then_stops() {
+        let s = Settings {
+            movement: Movement::Chase,
+            ..Settings::default()
+        };
+        for hz in [30, 60, 120] {
+            let mut track = stationary();
+            track.feed(sample(1200., 0), 0., 15.);
+            for frame in 1..=hz {
+                let now = f64::from(frame) / f64::from(hz);
+                assert_eq!(track.advance(now, &s).action, Action::Run);
+                assert!(!track.resting(now));
+            }
+            assert!((track.position.0 - 778.).abs() < 1e-6);
+            for frame in hz + 1..=2 * hz {
+                track.advance(f64::from(frame) / f64::from(hz), &s);
+                assert!(track.position.0 <= 1200.);
+            }
+            assert_eq!(track.position, track.input.point);
+            assert_eq!(track.advance(2.01, &s).action, Action::Idle);
+            track.feed(sample(1199., 0), 2.02, 15.);
+            assert_eq!(track.advance(2.02, &s).action, Action::Run);
+        }
+    }
+
+    #[test]
+    fn a_quick_click_while_chasing_waits_for_arrival() {
+        let s = Settings {
+            movement: Movement::Chase,
+            ..Settings::default()
+        };
+        for (button, action) in [(1, Action::Left), (2, Action::Right)] {
+            let mut track = stationary();
+            track.feed(sample(400., button), 0., 15.);
+            track.feed(sample(400., 0), 0.001, 15.);
+            for n in 1..=10 {
+                assert_eq!(track.advance(n as f64 * 0.05, &s).action, Action::Run);
+            }
+            let tap = track.advance(0.55, &s);
+            assert_eq!(track.position, track.input.point);
+            assert_eq!(tap.action, action);
+            assert!(tap.phase < PAW_HOLD);
+        }
+    }
+
+    #[test]
+    fn old_preferences_keep_their_coat_and_new_options_round_trip() {
+        let mut s: Settings = serde_json::from_str(r#"{"coat":"Snow","replace":false}"#).unwrap();
+        assert_eq!(s.coat, Coat::Snow);
+        assert!(!s.replace);
+        assert_eq!(s.movement, Movement::Pull);
+        assert_eq!(s.gap, Settings::default().gap);
+        s.movement = Movement::Chase;
+        s.gap = 31.;
+        let saved = serde_json::to_string(&s).unwrap();
+        assert_eq!(serde_json::from_str::<Settings>(&saved).unwrap(), s);
+    }
+}

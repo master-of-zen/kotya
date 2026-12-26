@@ -1,0 +1,881 @@
+// The rig is projected from a ground plane. All distances are in cat units.
+// One set of joints drives the desktop overlay, the inspector and the sheet.
+use crate::motion::{Action::*, Coat, PAW_HOLD, Pose, Pt, smooth};
+use cairo::{Context, Format, ImageSurface, LineCap, LineJoin};
+use std::f64::consts::{PI, TAU};
+
+const WHITE: u32 = 0xfffefa;
+const INK: u32 = 0x15151b;
+const HONEY: u32 = 0xffc337;
+struct Palette {
+    fur: u32,
+    shade: u32,
+    detail: u32,
+    eye: u32,
+    rim: u32,
+}
+fn palette(coat: Coat) -> Palette {
+    let (fur, shade, detail, eye, rim) = match coat {
+        Coat::Midnight => (0x0e0e14, 0x060609, 0x34333e, 0xffc545, WHITE),
+        Coat::Ginger => (0xffa43a, 0xe58027, 0xd46923, 0xa95422, WHITE),
+        Coat::Snow => (0xfffbf5, 0xede7de, 0xd8ced2, 0x63b9c0, 0x383440),
+        Coat::Smoke => (0x767c91, 0x575f74, 0x444960, 0xffdd84, WHITE),
+        Coat::Calico => (0xfdf7ee, 0xe5d8c6, 0x27242b, 0xe79533, 0x41393c),
+        Coat::Mocha => (0xb67c5a, 0x915c40, 0x613b2c, 0xdf9146, WHITE),
+    };
+    Palette {
+        fur,
+        shade,
+        detail,
+        eye,
+        rim,
+    }
+}
+pub fn color(c: &Context, col: u32, alpha: f64) {
+    c.set_source_rgba(
+        (col >> 16) as f64 / 255.,
+        ((col >> 8) & 255) as f64 / 255.,
+        (col & 255) as f64 / 255.,
+        alpha,
+    )
+}
+fn ellipse(c: &Context, p: Pt, w: f64, h: f64) {
+    c.save().unwrap();
+    c.translate(p.0, p.1);
+    c.scale(w.max(0.01), h.max(0.01));
+    c.new_sub_path();
+    c.arc(0., 0., 1., 0., TAU);
+    c.restore().unwrap();
+}
+fn fill(c: &Context, col: u32) {
+    color(c, col, 1.);
+    c.fill().unwrap();
+}
+fn oval(c: &Context, p: Pt, w: f64, h: f64, col: u32) {
+    ellipse(c, p, w, h);
+    fill(c, col);
+}
+fn line(c: &Context, points: &[Pt], width: f64, col: u32) {
+    c.move_to(points[0].0, points[0].1);
+    for p in &points[1..] {
+        c.line_to(p.0, p.1);
+    }
+    stroke(c, width, col);
+}
+fn stroke(c: &Context, width: f64, col: u32) {
+    color(c, col, 1.);
+    c.set_line_width(width);
+    c.stroke().unwrap();
+}
+fn joints(c: &Context, points: &[Pt], col: u32) {
+    line(c, points, 0.85, col);
+    for p in points {
+        oval(c, *p, 1.05, 1.05, WHITE);
+        oval(c, *p, 0.65, 0.65, col);
+    }
+}
+fn head_shape(c: &Context, profile: f64) {
+    c.move_to(-17., -2.);
+    c.curve_to(-16., -10., -15.2, -15., -13.6, -19.4);
+    c.curve_to(-12.5, -22.6, -10.6, -22.7, -8.2, -20.);
+    c.curve_to(-6.2, -18., -4.7, -15.4, -3., -13.8);
+    c.curve_to(-1.7, -14., 1.7, -14., 3., -13.8);
+    c.curve_to(4.7, -15.4, 6.3, -18., 8.4, -20. + profile * 3.);
+    c.curve_to(
+        10.6,
+        -22.7 + profile * 3.,
+        12.6,
+        -22.5 + profile * 3.,
+        13.7,
+        -19.2 + profile * 3.,
+    );
+    c.curve_to(15.8, -11., 17.4, -6., 17.4, -0.2);
+    c.curve_to(17.4, 9.6, 10.6, 15., 0., 15.);
+    c.curve_to(-11., 15., -18.8, 10., -17., -2.);
+    c.close_path();
+}
+// A dark, round pupil with a colored crescent along its lower edge.
+// Positive lid values make a happy squint, negative ones a sleeping arc.
+fn eye(c: &Context, at: Pt, width: f64, lid: f64, iris: u32, dark_fur: bool) {
+    c.save().unwrap();
+    c.translate(at.0, at.1);
+    c.scale(width, 1.);
+    if lid.abs() > 0.76 {
+        c.move_to(-3., lid);
+        c.curve_to(-1.6, -2.1 * lid, 1.6, -2.1 * lid, 3., lid);
+        stroke(c, 1.65, if dark_fur { 0xffdc8b } else { 0x392333 });
+    } else {
+        c.scale(1., 1. - lid.abs());
+        let base = if dark_fur { iris } else { 0x2c1921 };
+        oval(c, Pt(0., 0.), 3.65, 3.85, base);
+        oval(c, Pt(0., 0.65), 3.1, 2.9, iris);
+        oval(c, Pt(0., -0.53), 3.15, 3.02, 0x241921);
+        oval(c, Pt(-1.12, -1.47), 1.37, 1.37, WHITE);
+        oval(c, Pt(1.48, 0.97), 0.63, 0.63, WHITE);
+    }
+    c.restore().unwrap();
+}
+
+fn face(c: &Context, coat: Coat, pal: &Palette, yaw: f64, lid: f64, meow: f64, rim: bool) {
+    let (dx, dy) = yaw.sin_cos();
+    let profile = dx.abs();
+    c.save().unwrap();
+    if dx > 0. {
+        c.scale(-1., 1.);
+    }
+    c.scale(1. - 0.14 * profile, 1.);
+    head_shape(c, profile);
+    if rim {
+        color(c, pal.rim, 1.);
+        c.fill_preserve().unwrap();
+        stroke(c, 5.3, pal.rim);
+        c.restore().unwrap();
+        return;
+    }
+    fill(c, pal.fur);
+    c.save().unwrap();
+    head_shape(c, profile);
+    c.clip();
+    if coat == Coat::Calico {
+        oval(c, Pt(-10., -12.), 13., 16., 0xf69a42);
+        oval(c, Pt(13., -11.), 10., 17., INK);
+    }
+    if matches!(coat, Coat::Ginger | Coat::Smoke) {
+        for i in -1i32..=1 {
+            let x = i as f64 * 5.6 - 9. * profile;
+            line(
+                c,
+                &[Pt(x, -14.), Pt(x, -7. - f64::from(i.abs()) * 2.3)],
+                2.4,
+                pal.detail,
+            );
+        }
+    }
+    if dy > -0.45 {
+        for s in [-1., 1.] {
+            let x = 11. * s;
+            let offset = if s > 0. { profile * 3. } else { 0. };
+            c.move_to(x, -17.6 + offset);
+            c.line_to(x * 1.2, -10.4 + offset);
+            c.line_to(x * 0.59, -12.6 + offset);
+            c.close_path();
+            let pink = if coat == Coat::Midnight {
+                0xdf879a
+            } else {
+                0xffacac
+            };
+            color(c, pink, 0.88);
+            c.fill_preserve().unwrap();
+            stroke(c, 0.85, pink);
+        }
+    }
+    if dy > -0.33 {
+        let shift = -11.4 * profile;
+        for side in [-1., 1.] {
+            let x = shift + side * 7.35 * (0.15 + 0.85 * dy.max(0.));
+            if (side < 0. && dy < 0.47) || (side > 0. && dy < -0.2) {
+                continue;
+            }
+            let y = 2.15 + 0.36 * side * profile;
+            let w = 1. - profile * (0.22 - side * 0.18);
+            let dark = coat == Coat::Midnight || (coat == Coat::Calico && x > 4.);
+            eye(c, Pt(x, y), w, lid, pal.eye, dark);
+            ellipse(c, Pt(x + 2.9 * side, y + 4.8), 2.6 * w, 1.28);
+            color(c, if dark { 0xffa5af } else { 0xf58286 }, 0.74);
+            c.fill().unwrap();
+        }
+        if meow > 0.02 {
+            oval(c, Pt(shift, 9.), 3.6, 4.4 * meow, 0x701f37);
+            oval(c, Pt(shift, 9. + 2.0 * meow), 2.6, 1.9 * meow, 0xff8e96);
+        } else if profile < 0.9 {
+            let mouth = if coat == Coat::Midnight {
+                0xffd2bb
+            } else {
+                0x5c3432
+            };
+            c.move_to(shift - 2.8, 7.5);
+            c.curve_to(shift - 2.4, 9., shift - 0.6, 8.9, shift, 7.4);
+            c.curve_to(shift + 0.6, 8.9, shift + 2.4, 9., shift + 2.8, 7.5);
+            stroke(c, 1.05, mouth);
+            let nose = if matches!(coat, Coat::Midnight | Coat::Smoke) {
+                0xffadad
+            } else {
+                0x994e4e
+            };
+            c.move_to(shift - 1.15, 5.5);
+            c.line_to(shift + 1.15, 5.5);
+            c.line_to(shift, 6.65);
+            c.close_path();
+            color(c, nose, 1.);
+            c.fill_preserve().unwrap();
+            stroke(c, 0.91, nose);
+        }
+    }
+    c.restore().unwrap();
+    c.move_to(4., 14.5);
+    c.curve_to(12., 13.2, 17.3, 8., 17.2, 1.);
+    stroke(
+        c,
+        0.8,
+        if coat == Coat::Midnight {
+            pal.detail
+        } else {
+            pal.shade
+        },
+    );
+    c.restore().unwrap();
+}
+pub fn portrait(c: &Context, at: Pt, diameter: f64, coat: Coat) {
+    c.save().unwrap();
+    c.translate(at.0, at.1 + diameter * 0.09);
+    c.scale(diameter / 44., diameter / 44.);
+    c.set_line_join(LineJoin::Round);
+    c.set_line_cap(LineCap::Round);
+    for rim in [true, false] {
+        face(c, coat, &palette(coat), 0., 0., 0., rim);
+    }
+    c.restore().unwrap();
+}
+
+fn heart(c: &Context, at: Pt, size: f64) {
+    c.save().unwrap();
+    c.translate(at.0, at.1);
+    c.scale(size, size);
+    c.move_to(0., 4.);
+    c.curve_to(-11., -3., -3., -9., 0., -4.);
+    c.curve_to(3., -9., 11., -3., 0., 4.);
+    color(c, HONEY, 1.);
+    c.fill_preserve().unwrap();
+    stroke(c, 1.25, WHITE);
+    c.restore().unwrap();
+}
+pub fn yarn(c: &Context, p: Pt, r: f64, angle: f64) {
+    c.save().unwrap();
+    c.translate(p.0, p.1);
+    c.scale(r / 11., r / 11.);
+    c.set_line_cap(LineCap::Round);
+    c.move_to(0., 9.);
+    c.curve_to(14., 18., 16., 4., 25., 10.);
+    stroke(c, 1.45, 0xd89326);
+    c.rotate(angle);
+    oval(c, Pt(0., 0.), 12., 12., WHITE);
+    oval(c, Pt(0., 0.), 11., 11., 0xe4a127);
+    c.arc(0., 0., 10.7, 0., TAU);
+    c.clip();
+    for i in -3..=3 {
+        let dx = i as f64 * 3.1;
+        c.move_to(dx - 7., -11.);
+        c.curve_to(dx - 4., -5., dx + 5., 3., dx + 7., 11.);
+        stroke(c, 1.1, 0xffdb70);
+    }
+    c.move_to(-12., -11.);
+    c.line_to(10., -11.);
+    c.curve_to(-5., -7., -6., 4., -12., 5.);
+    fill(c, 0xe4a127);
+    for i in 0..3 {
+        let a = i as f64 * 3.;
+        c.move_to(-11., 2. - a);
+        c.curve_to(-6., -4. - a, -2., -8. - a, 8., -11. - a);
+        stroke(c, 1.15, 0xffda75);
+    }
+    c.restore().unwrap();
+}
+fn bubble(c: &Context, at: Pt, text: &str, scale: f64) {
+    if scale < 0.02 {
+        return;
+    }
+    c.save().unwrap();
+    c.translate(at.0, at.1);
+    c.scale(scale, scale);
+    oval(c, Pt(-5., 12.), 2., 2., WHITE);
+    oval(c, Pt(-2., 9.), 2.7, 2.7, WHITE);
+    ellipse(c, Pt(0., 0.), 22., 8.6);
+    color(c, WHITE, 1.);
+    c.fill_preserve().unwrap();
+    stroke(c, 1.25, INK);
+    c.select_font_face("Sans", cairo::FontSlant::Normal, cairo::FontWeight::Bold);
+    c.set_font_size(9.3);
+    let e = c.text_extents(text).unwrap();
+    c.move_to(
+        -e.width() / 2. - e.x_bearing(),
+        -e.height() / 2. - e.y_bearing(),
+    );
+    c.show_text(text).unwrap();
+    c.restore().unwrap();
+}
+
+/// Pointer in logical canvas pixels.
+/// The pointer itself is never clamped, even at the corner of a monitor.
+#[derive(Clone, Copy)]
+pub struct Cursor {
+    pub point: Pt,
+    pub show_dot: bool,
+}
+
+/// The tracking point follows the mouse. Keep the body outside the click
+/// area even if the pointer cuts back across the cat or hugs a screen edge.
+/// Placement depends on the resting stance, never on the active paw.
+pub fn cursor_center(anchor: Pt, pointer: Pt, bounds: Pt, size: f64, gap: f64) -> Pt {
+    let reach = size * (0.46 + gap / 100.) + 3.;
+    let margin = size * 0.50;
+    let mut center = Pt(
+        anchor.0.clamp(margin, bounds.0 - margin),
+        (anchor.1 - reach).clamp(size * 0.45, bounds.1 - margin),
+    );
+    let to_tip = pointer - center;
+    if to_tip.norm() < reach {
+        // At the top, move along the edge until there is room to reach
+        // forward. Prefer the side the cat is already on.
+        let dx = (reach * reach - to_tip.1 * to_tip.1).max(0.).sqrt();
+        let left = pointer.0 - margin;
+        let right = bounds.0 - margin - pointer.0;
+        let go_left = left >= dx && (to_tip.0 > 0.5 || right < dx);
+        center.0 = if go_left {
+            pointer.0 - dx
+        } else {
+            pointer.0 + dx
+        };
+        center.0 = center.0.clamp(margin, bounds.0 - margin);
+    }
+    center
+}
+
+const CONTACT: f64 = 0.31;
+#[derive(Clone, Copy)]
+struct Tap {
+    leg: usize,
+    lift: f64,
+    press: f64,
+    release: f64,
+}
+impl Tap {
+    fn new(pose: Pose) -> Option<Self> {
+        let leg = match pose.action {
+            Left => 2,
+            Right => 3,
+            _ => return None,
+        };
+        let t = pose.phase;
+        let peak = 0.145;
+        let strike = smooth((t - peak) / (CONTACT - peak));
+        let release = smooth((t - PAW_HOLD) / (1. - PAW_HOLD));
+        Some(Self {
+            leg,
+            lift: smooth(t / peak) * (1. - strike),
+            press: strike * (1. - release),
+            release,
+        })
+    }
+    fn foot(self, rest: Pt, target: Pt) -> Pt {
+        // The wrist advances toward the tip as the toes lift, then descends
+        // in the same plane. No sideways wind-up or flip to show the pads.
+        let lift = self.lift + 0.6 * (PI * self.release).sin();
+        rest.mix(target, self.press) + ((target - rest).limit(4.) - Pt(0., 6.)) * lift
+    }
+}
+
+fn dot(c: &Context, p: Pt, radius: f64) {
+    for (r, col) in [(1., 0xffffff), (0.77, 0x171520), (0.51, 0xffca41)] {
+        oval(c, p, radius * r, radius * r, col);
+    }
+}
+
+pub fn pointer_dot(c: &Context, p: Pt, size: f64, pose: Pose) {
+    let press = Tap::new(pose).map_or(0., |tap| tap.press);
+    let radius = 4.35;
+    dot(
+        c,
+        p,
+        radius + ((3.4 * size / 80.).clamp(2.1, radius) - radius) * press,
+    );
+}
+
+pub fn draw_cat(
+    c: &Context,
+    at: Pt,
+    size: f64,
+    coat: Coat,
+    pose: Pose,
+    bones: bool,
+    cursor: Option<Cursor>,
+) {
+    let (a, t) = pose.body();
+    let scale = size / 80.;
+    let tap = Tap::new(pose);
+    let pointer = cursor.map_or_else(
+        || at + Pt(pose.yaw.sin(), pose.yaw.cos()) * (size * 0.65),
+        |cur| cur.point,
+    );
+    // The desktop or playground owns the anchor. Reach from there even if
+    // spring lag or edge clamping placed the pointer away from the feet.
+    let target = (pointer - at) * (1. / scale);
+    let press = tap.map_or(0., |p| p.press);
+    let lift = tap.map_or(0., |p| p.lift);
+    let phase = TAU * t;
+    let arc = (PI * t).sin().max(0.);
+    let breath = phase.sin();
+    let fall = if a == Tumble {
+        smooth((t - 0.32) / 0.2) * (1. - smooth((t - 0.78) / 0.22))
+    } else {
+        0.
+    };
+    let curl = match a {
+        Nap => 1.,
+        Lie => smooth(t),
+        Wake => 1. - smooth(t * 1.75),
+        Roll => smooth(arc * 2.5),
+        _ => 0.,
+    };
+    let sit = match a {
+        Sit | Loading => 1.,
+        Lie => 1. - curl,
+        _ => 0.,
+    };
+    let stretch = match a {
+        Stretch => smooth(arc * 1.45),
+        Wake => smooth(((t - 0.35) * PI / 0.65).sin()),
+        _ => 0.,
+    };
+    let gait = matches!(a, Walk | Run | Yarn);
+    let run = a == Run;
+    let bob = if run {
+        4. * (phase * 2.).cos()
+    } else if gait {
+        1.5 * (2. * phase).cos()
+    } else {
+        breath * 0.6
+    };
+    let paw = if a == Both { smooth(arc * 1.4) } else { 0. };
+    // Aim the resting rig before a click so contact never turns the torso.
+    let yaw = if cursor.is_some() && matches!(a, Idle | Sit) {
+        target.0.atan2(target.1)
+    } else {
+        pose.yaw
+    } + match a {
+        Purr => TAU * smooth(t),
+        Tumble => TAU * 1.55 * smooth(t * 2.3),
+        _ => 0.,
+    };
+    let (dx, dy) = yaw.sin_cos();
+    let project = |l: f64, w: f64, h: f64| Pt(dx * l + dy * w, 25. + 0.34 * (dy * l - dx * w) - h);
+    let length = 15. + stretch * 6. - curl * 4. - sit * 5.;
+    let hip = project(-length, 0., 19. - bob - 5. * sit - 5. * curl + 5. * stretch);
+    let chest = project(
+        length,
+        0.,
+        19. - bob + 5. * sit - 6. * curl - 10. * stretch + 8. * paw,
+    );
+    let head = project(
+        length + 5. - sit * 7.,
+        0.,
+        31. - bob + 6. * sit - 18. * curl - 13. * stretch
+            + 8. * paw
+            + arc * f64::from(a == Meow) * 6.,
+    );
+    let tail0 = hip + Pt(0., -4.);
+    let down = (sit + curl + fall).min(1.);
+    let swing = (phase + 0.8).sin();
+    let tail_end = tail0
+        + Pt(
+            -dx * (if run { 29. } else { 12. }) + dy * (9. + swing * 7.),
+            -39. + swing * 4. + if run { 16. } else { 0. },
+        );
+    let mut end = tail_end
+        .mix(hip + Pt(32., 11.), down)
+        .mix(chest + Pt(-10., 11.), curl);
+    if cursor.is_some() {
+        end.1 = end.1.max(5. - at.1 / scale);
+    }
+    let control = tail0 + Pt(-dx * 15. + dy * 16., -21.);
+    let middle = control
+        .mix(hip + Pt(20., 16.), down)
+        .mix(hip + Pt(17., 20.), curl);
+    let mut legs = [[Pt::default(); 3]; 4];
+    for (i, leg) in legs.iter_mut().enumerate() {
+        let front = i >= 2;
+        let side = if i % 2 == 0 { -1. } else { 1. };
+        let k = if front { 1. } else { -1. };
+        let base = k * length;
+        let cycle = phase
+            + if run {
+                if front { 0. } else { PI }
+            } else if side * k > 0. {
+                PI
+            } else {
+                0.
+            }
+            + if run { side * 0.42 } else { 0. };
+        let stride = if gait {
+            cycle.sin() * if run { 12. } else { 7. }
+        } else {
+            0.
+        };
+        let step_height = if gait {
+            cycle.cos().max(0.) * if run { 10. } else { 6. }
+        } else {
+            0.
+        };
+        let shoulder = if front { chest } else { hip } + Pt(dy * side * 6., -dx * side * 2.);
+        let mut foot = project(
+            base + stride
+                + if front {
+                    3. + stretch * 13.
+                } else {
+                    2. - 4. * stretch
+                },
+            side * 7.,
+            step_height + 3.,
+        );
+        foot = foot.mix(if front { chest } else { hip }, curl);
+        if front && a == Both {
+            foot = foot.mix(chest + Pt(27. * side, -16. - 9. * arc), paw);
+        }
+        if front && a == Yarn {
+            foot = foot.mix(project(33., side * 9., 8.), 0.85);
+        }
+        if let Some(tap) = tap.filter(|p| p.leg == i) {
+            foot = tap.foot(foot, target);
+        }
+        let mut knee = shoulder.mix(foot, 0.58) + Pt(-dx * k * 3.5, if front { 1. } else { -2. });
+        if tap.is_some_and(|p| p.leg == i) {
+            knee = knee + Pt(dy * side, -dx * side) * (2.7 * lift + 4. * press);
+        }
+        *leg = [shoulder, knee, foot];
+    }
+    let pal = palette(coat);
+    let seam = if coat == Coat::Midnight {
+        pal.detail
+    } else {
+        pal.shade
+    };
+    c.save().unwrap();
+    c.translate(at.0, at.1);
+    c.scale(scale, scale);
+    c.set_line_cap(LineCap::Round);
+    c.set_line_join(LineJoin::Round);
+    for i in 0..6 {
+        let v = i as f64;
+        ellipse(
+            c,
+            Pt(0., 27.),
+            (28. - v * 2.) * (1. - curl * 0.2),
+            8. - v * 0.8,
+        );
+        color(c, 0x382b28, 0.032);
+        c.fill().unwrap();
+    }
+    c.save().unwrap();
+    if a == Roll {
+        c.rotate(TAU * smooth(t) * if pose.reverse { -1. } else { 1. });
+    }
+    if a == Tumble {
+        c.translate(0., -15. * (t.min(0.5) * TAU).sin());
+        c.rotate(fall * 1.72);
+    }
+    if a == Purr {
+        c.translate((phase * 16.).sin() * 0.9, 0.);
+    }
+    for rim in [true, false] {
+        let edge = if rim { 5.3 } else { 0. };
+        let fur = if rim { pal.rim } else { pal.fur };
+        let tail = || {
+            let mut prev = tail0;
+            for i in 1..=20 {
+                let f = i as f64 / 20.;
+                let p = tail0.mix(middle, f).mix(middle.mix(end, f), f);
+                let col = if !rim
+                    && ((coat == Coat::Ginger && i % 6 < 3) || (coat == Coat::Calico && i > 7))
+                {
+                    pal.detail
+                } else {
+                    fur
+                };
+                line(c, &[prev, p], (8. - 4.4 * f) + edge, col);
+                prev = p;
+            }
+        };
+        let draw_head = || {
+            c.save().unwrap();
+            c.translate(head.0, head.1);
+            let tilt = if a == Meow { 0.14 * arc } else { 0. };
+            c.rotate(0.23 * curl + dx * bob * 0.018 + tilt);
+            let head_yaw = yaw * (1. - curl) - 0.18 * curl;
+            let lid = match pose.action {
+                Idle | Sit => smooth((t - 0.69) / 0.03) * smooth((0.77 - t) / 0.04),
+                Left | Right => {
+                    smooth((pose.phase - 0.21) / 0.10) * smooth((PAW_HOLD - pose.phase) / 0.095)
+                }
+                Purr => 1.,
+                _ if curl > 0. => -smooth(curl * 1.55),
+                _ => smooth(stretch * 1.5),
+            };
+            face(
+                c,
+                coat,
+                &pal,
+                head_yaw,
+                lid,
+                if a == Meow { smooth(arc * 1.6) } else { 0. },
+                rim,
+            );
+            c.restore().unwrap();
+        };
+        let foreleg = |tap: Tap| {
+            let [shoulder, elbow, foot] = legs[tap.leg];
+            let arm = |width, col| {
+                c.move_to(shoulder.0, shoulder.1);
+                c.curve_to(elbow.0, elbow.1, elbow.0, elbow.1, foot.0, foot.1);
+                stroke(c, width, col);
+            };
+            if !rim {
+                arm(10.3 + 2. * (press + lift), seam);
+            }
+            arm(10.3 + edge, fur);
+            // Round out the wrist where it meets the toes.
+            oval(
+                c,
+                foot,
+                5.8 + 1.25 * press + edge / 2.,
+                5.2 + edge / 2.,
+                fur,
+            );
+        };
+        if let Some(tap) = tap.filter(|_| dy < -0.25) {
+            foreleg(tap);
+        }
+        if dy >= 0. || down > 0. {
+            tail();
+        }
+        if dy < -0.25 && curl < 0.1 {
+            draw_head();
+        }
+        for near in [false, true] {
+            if near {
+                line(c, &[hip, chest], 25. + edge, fur);
+                oval(c, hip, 14.5 + edge / 2., 14.2 + edge / 2., fur);
+                oval(c, chest, 13.5 + edge / 2., 13.5 + edge / 2., fur);
+                if !rim && coat == Coat::Calico {
+                    oval(c, hip + Pt(-2., -3.), 9., 8., 0x302731);
+                    oval(c, chest + Pt(1., -4.), 6., 6., 0xee9140);
+                }
+                if !rim && matches!(coat, Coat::Ginger | Coat::Smoke) {
+                    for f in [0.25, 0.46, 0.67] {
+                        let p = hip.mix(chest, f);
+                        line(c, &[p + Pt(0., -10.), p + Pt(1., -4.)], 2.9, pal.detail);
+                    }
+                }
+            }
+            for (i, leg) in legs.iter().enumerate() {
+                if tap.is_some_and(|p| p.leg == i) {
+                    continue;
+                }
+                if (i % 2 == usize::from(dx < 0.)) != near {
+                    continue;
+                }
+                let col = if near || rim { fur } else { pal.shade };
+                line(c, leg, 10.3 + edge, col);
+                oval(c, leg[2], 5.8 + edge / 2., 5.2 + edge / 2., col);
+                if !rim && paw > 0.4 && i >= 2 && leg[2].1 < chest.1 {
+                    oval(c, leg[2], 2.7, 2., 0xf58d89);
+                    for j in -1..=1 {
+                        oval(
+                            c,
+                            leg[2] + Pt(f64::from(j) * 2.4, -2.8),
+                            0.8,
+                            0.83,
+                            0xf58d89,
+                        );
+                    }
+                }
+            }
+        }
+        // The foreleg runs behind the cheek. Only the paw can come forward.
+        if let Some(tap) = tap.filter(|_| dy >= -0.25) {
+            foreleg(tap);
+        }
+        if dy >= -0.25 || curl >= 0.1 {
+            draw_head();
+        }
+        if dy < 0. && down == 0. {
+            tail();
+        }
+        if let Some(tap) = tap
+            && !rim
+            && (dy >= -0.25 || press > 0.8)
+        {
+            let foot = legs[tap.leg][2];
+            let forward = Pt(dx, dy);
+            let across = Pt(dy, -dx);
+            for d in [-1., 1.] {
+                let toe = foot + across * (d * 2.9) + forward * 4.1;
+                line(c, &[toe, toe - forward * 1.5], 0.9, pal.detail);
+            }
+        }
+    }
+    if tap.is_some() && (CONTACT..PAW_HOLD).contains(&pose.phase) {
+        let f = (pose.phase - CONTACT) / (PAW_HOLD - CONTACT);
+        let burst = (PI * f).sin();
+        for angle in [0.15_f64, 0.87, PI - 0.87, PI - 0.15] {
+            let v = Pt(angle.cos(), angle.sin());
+            let start = target + v * (8. + f * 4.);
+            let end = start + v * (5. * burst);
+            line(c, &[start, end], 3.3 * burst, WHITE);
+            line(c, &[start, end], 1.95 * burst, 0xffac19);
+        }
+    }
+    if a == Yarn {
+        yarn(c, project(38., 0., 8.), 10.5, phase);
+    }
+    if bones {
+        joints(c, &[hip, chest, head], 0xf2c554);
+        for (i, leg) in legs.iter().enumerate() {
+            joints(c, leg, if i % 2 == 0 { 0xff668c } else { 0x4cd8ff });
+        }
+        joints(
+            c,
+            &[head + Pt(-10., -20.), head, head + Pt(10., -19.)],
+            0x43cf9a,
+        );
+        let tail: Vec<_> = (0..=12)
+            .map(|i| {
+                let t = i as f64 / 12.;
+                tail0.mix(middle, t).mix(middle.mix(end, t), t)
+            })
+            .collect();
+        joints(c, &tail, 0xae8bff);
+    }
+    c.restore().unwrap();
+    match a {
+        Meow => bubble(c, head + Pt(1., -41.), "MEOW!", smooth(arc * 1.6)),
+        Nap => bubble(c, Pt(9., -24. + 2. * breath), "Z z z", 0.75),
+        Purr => {
+            for i in 0..3 {
+                let f = (t * 1.5 + i as f64 / 3.).fract();
+                heart(
+                    c,
+                    Pt((i as f64 - 1.) * 14., -25. - f * 28.),
+                    (f * PI).sin() * 0.86,
+                );
+            }
+        }
+        Loading => {
+            for i in 0..8 {
+                let b = TAU * (i as f64 / 8. + t);
+                oval(
+                    c,
+                    Pt(11. * b.cos(), -45. + 4. * b.sin()),
+                    1.1 + i as f64 * 0.16,
+                    1.1 + i as f64 * 0.16,
+                    HONEY,
+                );
+            }
+        }
+        Tumble if fall > 0.2 => {
+            for i in 0..3 {
+                let b = phase * 2. + i as f64 * TAU / 3.;
+                let p = Pt(11. + b.cos() * 15., -34. + b.sin() * 4.);
+                for j in 0..2 {
+                    let d = if j == 0 { Pt(0., 3.) } else { Pt(3., 0.) };
+                    line(c, &[p - d, p + d], 2., HONEY);
+                }
+            }
+        }
+        _ => {}
+    }
+    c.restore().unwrap();
+    if let Some(cur) = cursor {
+        if cur.show_dot {
+            pointer_dot(c, pointer, size, pose);
+        }
+    } else if tap.is_some() {
+        dot(c, pointer, 3.6 * scale);
+    }
+}
+
+pub fn image(w: i32, h: i32, draw: impl FnOnce(&Context)) -> ImageSurface {
+    let surface = ImageSurface::create(Format::ARgb32, w, h).expect("valid image size");
+    let c = Context::new(&surface).unwrap();
+    draw(&c);
+    surface
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::motion::{Action, direction};
+    #[test]
+    fn a_planted_paw_reaches_forward_at_every_edge_and_gap() {
+        let bounds = Pt(1920., 1080.);
+        for pointer in [
+            Pt(0., 0.),
+            Pt(1919., 0.),
+            Pt(0., 1079.),
+            Pt(900., 440.),
+            Pt(900., 24.),
+        ] {
+            for size in [28., 56., 112.] {
+                for gap in [8., 18., 40.] {
+                    let at = cursor_center(pointer, pointer, bounds, size, gap);
+                    let offset = pointer - at;
+                    assert!(offset.norm() + 1e-6 >= size * (0.46 + gap / 100.) + 3.);
+                    let target = offset * (80. / size);
+                    for action in [Left, Right] {
+                        let tap = Tap::new(Pose::new(action, CONTACT, 0.)).unwrap();
+                        let foot = tap.foot(Pt(7., 28.), target);
+                        assert!((foot - target).norm() < 1e-6);
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    fn ears_and_tail_stay_pixel_aligned_during_both_taps() {
+        // Above the eyes, no part of the silhouette should change. Try both
+        // a preview target and an off-center desktop pointer at double scale.
+        for cursor in [
+            None,
+            Some(Cursor {
+                point: Pt(190., 210.),
+                show_dot: false,
+            }),
+        ] {
+            let silhouette = |pose| {
+                let mut frame = image(300, 300, |c| {
+                    draw_cat(c, Pt(150., 150.), 160., Coat::Ginger, pose, false, cursor)
+                });
+                let end = 140 * frame.stride() as usize;
+                frame.data().unwrap()[..end].to_vec()
+            };
+            let idle = silhouette(Pose::new(Idle, 0., 0.));
+            assert!(idle.contains(&255));
+            for action in [Left, Right] {
+                for phase in [0.14, CONTACT, 0.45, PAW_HOLD, 0.81, 1.] {
+                    let frame = silhouette(Pose::new(action, phase, 0.));
+                    assert!(frame == idle, "{action:?} moved the body at {phase}");
+                }
+            }
+        }
+    }
+    #[test]
+    fn every_pose_and_coat_produces_a_visible_transparent_sprite() {
+        for action in Action::ALL {
+            for (i, coat) in Coat::ALL.into_iter().enumerate() {
+                let mut frame = image(144, 144, |c| {
+                    draw_cat(
+                        c,
+                        Pt(72., 72.),
+                        54.,
+                        coat,
+                        Pose::new(action, 0.46, direction(i)),
+                        i % 2 == 0,
+                        None,
+                    )
+                });
+                let data = frame.data().unwrap();
+                assert!(data.contains(&255));
+                assert!(data[..144 * 4].iter().all(|v| *v == 0));
+                assert!(data[data.len() - 144 * 4..].iter().all(|v| *v == 0));
+            }
+        }
+    }
+}

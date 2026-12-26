@@ -1,0 +1,86 @@
+# Kotya
+
+A Linux cursor cat built in Rust. The gold dot tracks your exact click position while the cat walks, runs and turns. Disable **Replace pointer** to keep the normal arrow and let the cat follow it. Sound starts muted.
+
+![Kotya playground and coat picker](docs/playground.png)
+
+## Try it
+
+In the extracted package, run `./kotya --preview` to try the playground without desktop integration. Run `./kotya` for the desktop cat. For an application menu entry, run `./install.sh`. It installs for your account and leaves autostart unchanged.
+
+From a source checkout with the development packages installed, use the following commands.
+
+```sh
+cargo build --release --locked
+./target/release/kotya --preview
+./target/release/kotya
+```
+
+Choose **Pause** to restore the arrow. The close button hides the window when a compatible tray is available. Reopen it by clicking the tray cat or running the command again. **Quit Kotya**, Ctrl+Q or `kotya --quit` exits the desktop app. A separate preview instance has its own quit button and responds to `kotya --preview --quit`.
+
+| Command | Result |
+| --- | --- |
+| `kotya --tray` | Start in the tray when available |
+| `kotya --pause`, `kotya --resume` | Switch the overlay off or on |
+| `kotya --toggle` | Toggle it from a desktop shortcut |
+| `kotya --status` | Print the backend, pointer mode, movement, coat and current action |
+
+Preferences live in `$XDG_CONFIG_HOME/kotya/settings.json`, normally `~/.config/kotya/settings.json`. Preview mode leaves them unchanged. To remove a local installation, quit and run the same installer with `--remove`. Preferences are kept.
+
+## Play
+
+Choose **Pull** or **Chase** under **Movement**. Pull keeps Kotya close on a short, springy trail. In Chase, Kotya runs toward the pointer at his own pace and keeps going after you stop moving the mouse. If you click while he's still running, he taps when he catches up.
+
+**Cursor gap** sets how much space to leave in front of his paws, relative to his size. It starts at 18%. Both movement modes work with the normal arrow or the gold dot. The desktop app remembers your choices.
+
+| Gesture | Cat reaction |
+| --- | --- |
+| Move slowly or quickly | Walk or run in Pull mode, always run in Chase mode |
+| Left or right click | Reach forward to tap the pointer with the matching paw. Hold to keep the paw down. |
+| Middle click | Raise both paws |
+| Drag with the left button | Carry a ball of yarn |
+| Scroll | Roll with the wheel |
+| Shake gently or sharply | Purr and turn with hearts, or spin and fall |
+| Change output volume or mute | Meow, with an optional sound |
+| Wait | Sit, stretch, curl up and nap. Movement wakes the cat. |
+| An app requests a recognized busy cursor | Show loading dots |
+
+Choose from Midnight, Ginger, Snow, Smoke, Calico and Mocha. Click an action below the playground to try it. **Sprite sheet** samples all 17 animations. Select one to open **Mechanism**, with eight directions, frame stepping, speed controls and an optional joint overlay.
+
+![Ginger in the Mechanism view](docs/mechanism.png)
+
+## Linux support
+
+- **Plasma Wayland** uses a temporary KWin script with a small native Qt adapter. Kotya checks the running KWin version against the build version before loading it. Rebuild against the installed development files after a KWin upgrade. Sign back into Plasma first if the session is still on the previous version. The included build was tested with KWin 6.8.4.
+- **X11** needs a compositor, a 32-bit visual, XInput 2, Shape and XFixes. Build with `cargo build --release --locked --no-default-features` to omit the KWin adapter and its build dependencies.
+- **Other Wayland desktops** can use the playground. Desktop tracking requires KWin. If a backend cannot start, Kotya shows a preview with the reason in the footer.
+- **Audio** uses a PulseAudio-compatible server, including PipeWire with pipewire-pulse. Kotya observes default output volume changes and plays two bundled sounds. It never records audio or sets the system volume.
+
+The overlay has an empty input region. Applications receive the actual clicks and drags. The animation, controls, rendering, desktop overlays and audio run in Rust with GTK 4, Cairo, smithay-client-toolkit and x11rb. The Qt adapter in `kwin/` exposes pointer position, button, scroll and busy states over the local session bus. It manages cursor visibility in the compositor and suspends for screen locking. It restores the arrow if Kotya disconnects or stops renewing its 1.6-second timeout. Closing normally unloads the script. Its files live under `$XDG_RUNTIME_DIR/kotya`. No global cursor theme, input-device permissions or permanent KWin settings change.
+
+## Build and check
+
+Use a current Rust toolchain with Cargo, a linker, pkg-config, GTK 4.10+, GLib 2.80+, Cairo and libpulse. The default Plasma build also needs CMake 3.22+, a C++ compiler, Qt 6, KWin 6 development files and its KDE Frameworks dependencies. On Arch the main packages are `base-devel`, `gtk4`, `libpulse`, `cmake`, `extra-cmake-modules`, `qt6-base`, `qt6-declarative` and `kwin`.
+
+```sh
+cargo test --locked
+cargo test --locked --no-default-features
+cargo clippy --locked --all-targets -- -D warnings
+cargo fmt --check
+./tools/package.sh
+```
+
+The packaging script puts the executable, installer, launcher, icon, documentation and license under `out/`. From source, `./packaging/install.sh` installs the release build.
+
+For the optional desktop tests, build the default release first. Both tests create a temporary home, isolated D-Bus session and Xvfb display. They need Bash, dbus-run-session, xvfb-run and xauth. The X11 test adds xcompmgr and xdotool. The Plasma test adds kwin_wayland with the virtual backend and qdbus6.
+
+```sh
+./tests/desktop.sh x11
+./tests/desktop.sh plasma
+```
+
+## Credits
+
+Kotya is an independent implementation inspired by [Cat Cursor](https://www.catcursor.space/) and the supplied demonstration video. The cat is drawn procedurally. The meow and purr were generated for this project with Sound, then trimmed and leveled. Kotya contains no files from the commercial app and does not import its paid pet packs.
+
+Code license is [GPL-3.0-or-later](LICENSE).

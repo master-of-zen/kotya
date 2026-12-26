@@ -1,0 +1,20 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Kotya
+GenericName=Animated cat cursor
+Comment=Replace the pointer with a playful cat or let it follow along
+Exec=kotya
+Icon=org.kotya.Cursor
+Terminal=false
+Categories=Utility;GTK;
+StartupNotify=true
+Actions=Toggle;Quit;
+
+[Desktop Action Toggle]
+Name=Pause or resume
+Exec=kotya --toggle
+
+[Desktop Action Quit]
+Name=Quit Kotya
+Exec=kotya --quit

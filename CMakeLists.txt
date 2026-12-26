@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.22)
+project(KotyaPointer LANGUAGES CXX)
+set(CMAKE_AUTOMOC ON)
+find_package(Qt6 6.6 REQUIRED COMPONENTS Core Gui Widgets Qml DBus)
+find_package(KWin 6.6 REQUIRED)
+file(WRITE "${CMAKE_BINARY_DIR}/kwin-version" "${KWin_VERSION}")
+add_subdirectory(kwin)
+file(WRITE "${CMAKE_BINARY_DIR}/kwin-config" "${KWin_DIR}/KWinConfigVersion.cmake")

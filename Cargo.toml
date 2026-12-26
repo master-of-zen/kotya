@@ -1,0 +1,29 @@
+[package]
+name = "kotya"
+version = "0.0.1"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "An animated Linux cat cursor for Plasma Wayland and X11"
+
+[features]
+default = ["plasma"]
+plasma = ["dep:sctk", "dep:wayland-client"]
+
+[dependencies]
+anyhow = "1"
+gtk = { package = "gtk4", version = "0.10", features = ["v4_10","gio_v2_80"] }
+cairo-rs = { version = "0.21", features = ["png"] }
+ksni = { version = "0.3.5", features = ["blocking"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+x11rb = { version = "0.13", features = ["xfixes","shape","xinput","render"] }
+sctk = { package = "smithay-client-toolkit", version = "0.20", default-features = false, optional = true }
+wayland-client = { version = "0.31", optional = true }
+libpulse-binding = "2.30"
+libpulse-simple-binding = "2.29"
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+strip = true

@@ -1,0 +1,57 @@
+window.kotya, .kotya headerbar, .kotya .root {
+  background: #faf9f6; color: #20202b; font-family: "IBM Plex Sans", "Noto Sans", sans-serif; font-size: 14px;
+}
+.kotya headerbar { padding: 9px 13px; box-shadow: none; border: none; border-bottom: 1px solid #e6e4de; min-height: 40px; }
+.kotya label { color: #22222e; }
+.kotya .brand { font-size: 24px; font-weight: 800; letter-spacing: -1px; }
+.kotya .heading { font-size: 18px; font-weight: 700; letter-spacing: -0.35px; }
+.kotya .field { font-size: 14px; font-weight: 600; }
+.kotya .minor { color: #72707c; font-size: 13px; }
+.kotya .value { color: #686376; font-size: 13px; font-weight: 500; }
+.kotya .caption { color: #6e697a; font-size: 12px; font-weight: 600; }
+.kotya .status { color: #326d50; font-weight: 600; font-size: 13px; }
+.kotya .warn { color: #a24c28; font-size: 13px; }
+.kotya button { background: none; box-shadow: none; border: 1px solid transparent; border-radius: 11px;
+    color: #282633; padding: 6px 10px; font-weight: 600; min-height: 18px; min-width: 14px; transition: 110ms ease; }
+.kotya button:hover { background: #eae8e4; }
+.kotya button:active { background: #dedad6; }
+.kotya button:focus-visible { outline: 2px solid #7967cc; outline-offset: 1px; }
+.kotya .tabs { background: #ecebe7; border-radius: 14px; padding: 3px; }
+.kotya .tabs button { font-size: 13px; padding: 6px 15px; }
+.kotya .tabs button label { color: #656271; }
+.kotya .tabs button:checked { background: white; box-shadow: 0 1px 3px alpha(black,0.11); }
+.kotya .tabs button:checked label { color: #12121c; }
+.kotya button.soft { background: #fff; border-color: #e3e0d9; font-size: 13px; }
+.kotya button.soft:hover { background: #f0edf9; border-color: #d6cfef; }
+.kotya button.primary { background: #25232e; color: white; font-weight: 600; }
+.kotya button.primary label,.kotya button.primary image { color: #fff; }
+.kotya button.primary:hover { background: #403951; }
+.kotya button.primary:checked { background: #ffcc57; }
+.kotya button.primary:checked label,.kotya button.primary:checked image { color: #19151f; }
+.kotya .panel { background: #ffffff; border: 1px solid #e8e5df; border-radius: 20px; padding: 20px; }
+.kotya .coat { padding: 6px 4px; border-radius: 13px; background: #f5f4f2; }
+.kotya .coat:hover { background: #f0eef9; }
+.kotya .coat:checked { background: #fff1c6; border-color: #f0be45; }
+.kotya .coat label { font-size: 12px; font-weight: 500; }
+.kotya .demo { background: transparent; padding: 2px 2px 7px; border-radius: 13px; }
+.kotya .demo:hover { background: #f1effa; }
+.kotya .demo:active { background: #e8e4fc; }
+.kotya .demo label { font-size: 12px; font-weight: 500; }
+.kotya .cell { background: white; border: 1px solid #ebe8e2; border-radius: 14px; padding: 8px 12px; }
+.kotya .cell:hover { border-color: #c6baf5; background: #f3f1ff; }
+.kotya .chip { background: #f3f2ef; font-size: 13px; padding: 7px 6px; border-radius: 12px; }
+.kotya .chip:hover { background: #eeebf6; }
+.kotya .chip:checked { background: #ffcf5b; }
+.kotya .arrow { border-radius: 10px; background: #f1efeb; font-size: 16px; padding: 3px; min-height: 25px; min-width: 28px; }
+.kotya .arrow:checked { background: #282633; }
+.kotya .arrow:checked label { color: white; }
+.kotya separator { background: #eeeae5; min-height: 1px; }
+.kotya scale { padding: 6px 8px; min-height: 14px; }
+.kotya scale trough { background: #eceae6; min-height: 6px; border: none; border-radius: 6px; }
+.kotya scale highlight { background: #292731; border-radius: 6px; }
+.kotya scale slider { background: white; border: 2px solid #282631; border-radius: 50%; box-shadow: none; min-width: 13px; min-height: 13px; margin: -6px; }
+.kotya switch { background: #dbd9df; border-radius: 15px; border: none; min-height: 24px; min-width: 44px; }
+.kotya switch:checked { background: #292731; }
+.kotya switch slider { min-height: 18px; min-width: 18px; background: white; border: none; margin: 3px; border-radius: 50%; }
+.kotya switch image { opacity: 0; }
+.kotya .footer { padding: 2px 3px; }
