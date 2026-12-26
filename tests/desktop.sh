@@ -122,6 +122,15 @@ for round in 1 2; do
             xdotool mousemove --window "$win" 670 377 click 1
             xdotool mousemove --window "$win" 737 316 click 1
             check_mode 'Chase'
+            xdotool mousemove --window "$win" 726 126 click 1
+            xdotool mousemove --window "$win" 627 255 click 1
+            check_mode 'Starry · Paw'
+            xdotool mousemove --window "$win" 753 476 click 1
+            sleep .25
+            check_mode 'Starry · System'
+            xdotool mousemove --window "$win" 753 476 click 1
+            sleep .25
+            check_mode 'Starry · Paw'
             xdotool mousemove 1050 720
             sleep .4
             config="$XDG_CONFIG_HOME/kotya/settings.json"
@@ -149,17 +158,24 @@ if [[ $XDG_SESSION_TYPE == x11 ]]; then
     pid=$!
     sleep .9
     win=$(xdotool search --onlyvisible --name '^Kotya$' | head -n1)
+    [[ $("$KOTYA_BIN" --preview --status) == *"Starry · Paw"* ]]
     xdotool mousemove --window "$win" 551 377 click 1
     xdotool mousemove --window "$win" 680 377 click 1
+    xdotool mousemove --window "$win" 720 126 click 1
+    for entry in '524 179 Dot' '624 179 Arrow' '727 179 Ring' '524 258 Crosshair' '624 258 Paw' '728 258 Heart'; do
+        read -r x y style <<< "$entry"
+        xdotool mousemove --window "$win" "$x" "$y" click 1
+        [[ $("$KOTYA_BIN" --preview --status) == *"Starry · $style"* ]]
+    done
     # The face and coat choices are independent and preview-only.
-    xdotool mousemove --window "$win" 700 125 click 1
+    xdotool mousemove --window "$win" 620 125 click 1
     xdotool mousemove --window "$win" 543 256 click 1
     [[ $("$KOTYA_BIN" --preview --status) == *"Midnight · Cheeky"* ]]
     xdotool mousemove --window "$win" 728 256 click 1
     [[ $("$KOTYA_BIN" --preview --status) == *"Midnight · Simple"* ]]
     xdotool mousemove --window "$win" 558 125 click 1
     xdotool mousemove --window "$win" 635 178 click 1
-    [[ $("$KOTYA_BIN" --preview --status) == *"Ginger · Simple"* ]]
+    [[ $("$KOTYA_BIN" --preview --status) == *"Ginger · Simple · Heart"* ]]
     xdotool mousemove --window "$win" 240 227
     sleep .45
     xdotool mousedown 3

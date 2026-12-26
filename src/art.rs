@@ -1,5 +1,6 @@
 // The rig is projected from a ground plane. All distances are in cat units.
 // One set of joints drives the desktop overlay, the inspector and the sheet.
+pub mod cursor;
 use crate::motion::{
     Action::*, Coat, Face, Look, PAW_CONTACT, PAW_HOLD, Pose, Pt, Settings, TAKEOFF, TOUCHDOWN,
     smooth,
@@ -669,7 +670,7 @@ fn dot(c: &Context, p: Pt, radius: f64) {
     }
 }
 
-pub fn pointer_dot(c: &Context, p: Pt, size: f64, pose: Pose) {
+fn pointer_dot(c: &Context, p: Pt, size: f64, pose: Pose) {
     let press = Tap::new(pose).map_or(0., |tap| tap.press);
     let radius = DOT_RADIUS;
     dot(

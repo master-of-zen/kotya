@@ -247,7 +247,14 @@ impl View {
         let message = m.fault.as_deref().unwrap_or(if preview {
             "The desktop pointer stays unchanged."
         } else if enabled && m.settings.replace {
-            "The gold dot marks your click."
+            match m.settings.cursor_style {
+                CursorStyle::Dot => "The gold dot marks your click.",
+                CursorStyle::Arrow => "Click with the tip of the arrow.",
+                CursorStyle::Ring => "Click in the center of the ring.",
+                CursorStyle::Crosshair => "Aim with the center dot.",
+                CursorStyle::Paw => "Click with the center of the paw.",
+                CursorStyle::Heart => "Click with the center of the heart.",
+            }
         } else if !enabled {
             "The desktop cat is resting."
         } else {
@@ -432,6 +439,7 @@ fn preset_grid<T: Copy + PartialEq + 'static, const N: usize>(
     current: T,
     name: fn(T) -> &'static str,
     select: fn(&mut Settings, T),
+    draw: fn(&cairo::Context, Pt, &Settings),
 ) -> gtk::Box {
     // Each row fills the panel, even when the second has one fewer choice.
     let grid = column(7);
@@ -456,7 +464,7 @@ fn preset_grid<T: Copy + PartialEq + 'static, const N: usize>(
             // Show each choice paired with the other currently selected trait.
             let mut preview = model.borrow().settings;
             select(&mut preview, value);
-            art::portrait(c, Pt(w as f64 / 2., h as f64 / 2.), 39., preview.look())
+            draw(c, Pt(w as f64 / 2., h as f64 / 2.), &preview)
         });
         content.append(&pic);
         content.append(&gtk::Label::new(Some(name(value))));
@@ -488,14 +496,38 @@ fn settings(m: &Shared, stack: &gtk::Stack) -> (gtk::Box, gtk::Switch) {
     panel.set_width_request(227);
     let config = m.borrow().settings;
     let presets = gtk::Stack::new();
-    let coats = preset_grid(m, stack, Coat::ALL, config.coat, Coat::name, |s, coat| {
-        s.coat = coat
-    });
-    let faces = preset_grid(m, stack, Face::ALL, config.face, Face::name, |s, face| {
-        s.face = face
-    });
+    let portrait =
+        |c: &cairo::Context, center: Pt, s: &Settings| art::portrait(c, center, 39., s.look());
+    let coats = preset_grid(
+        m,
+        stack,
+        Coat::ALL,
+        config.coat,
+        Coat::name,
+        |s, coat| s.coat = coat,
+        portrait,
+    );
+    let faces = preset_grid(
+        m,
+        stack,
+        Face::ALL,
+        config.face,
+        Face::name,
+        |s, face| s.face = face,
+        portrait,
+    );
+    let cursors = preset_grid(
+        m,
+        stack,
+        CursorStyle::ALL,
+        config.cursor_style,
+        CursorStyle::name,
+        |s, style| s.cursor_style = style,
+        |c, center, s| art::cursor::preview(c, center, s.cursor_style),
+    );
     presets.add_titled(&coats, Some("coat"), "Coat");
     presets.add_titled(&faces, Some("face"), "Face");
+    presets.add_titled(&cursors, Some("cursor"), "Cursor");
     let picker = gtk::StackSwitcher::new();
     picker.set_stack(Some(&presets));
     picker.remove_css_class("linked");
@@ -597,6 +629,9 @@ fn settings(m: &Shared, stack: &gtk::Stack) -> (gtk::Box, gtk::Switch) {
     panel.append(&dimensions);
     panel.append(&gtk::Separator::new(Horizontal));
     let replace = gtk::Switch::new();
+    replace.set_tooltip_text(Some(
+        "Use the style selected under Cursor. Turn off to keep the system pointer.",
+    ));
     replace.set_active(config.replace);
     let model = m.clone();
     replace.connect_active_notify(move |sw| model.borrow_mut().settings.replace = sw.is_active());
@@ -807,7 +842,7 @@ fn make_stage(m: &Shared, lab: bool) -> gtk::DrawingArea {
         if let Some(cursor) = cursor
             && (m.stage_pos.is_none() || m.settings.replace)
         {
-            art::pointer_dot(c, cursor.point, size, pose);
+            art::cursor::draw(c, cursor.point, size, pose, m.settings.cursor_style);
         }
         c.select_font_face("Sans", cairo::FontSlant::Normal, cairo::FontWeight::Bold);
         c.set_font_size(12.3);

@@ -1,6 +1,6 @@
 # Kotya
 
-A Linux cursor cat built in Rust. The gold dot tracks your exact click position while the cat walks, runs and turns. Disable **Replace pointer** to keep the normal arrow and let the cat follow it. Sound starts muted.
+A Linux cursor cat built in Rust. Choose a cursor or keep your system pointer and let the cat follow it. Sound starts muted.
 
 ![Kotya playground and coat picker](docs/playground.png)
 
@@ -23,7 +23,7 @@ Choose **Pause** to restore the arrow. The close button hides the window when a 
 | `kotya --tray` | Start in the tray when available |
 | `kotya --pause`, `kotya --resume` | Switch the overlay off or on |
 | `kotya --toggle` | Toggle it from a desktop shortcut |
-| `kotya --status` | Print the backend, pointer mode, movement, coat, face and current action |
+| `kotya --status` | Print the backend, pointer mode, movement, coat, face, cursor style and current action |
 
 Preferences live in `$XDG_CONFIG_HOME/kotya/settings.json`, normally `~/.config/kotya/settings.json`. Preview mode leaves them unchanged. To remove a local installation, quit and run the same installer with `--remove`. Preferences are kept.
 
@@ -37,7 +37,7 @@ Choose **Pull** or **Chase** under **Movement**. Pull keeps Kotya close on a sho
 
 In both modes, the pointer can move up to 10 pixels around a resting cat or 24 pixels while he's curling up or asleep. Small adjustments leave him in place and let his nap timer run. A longer movement wakes him where he fell asleep. A long dash in Chase mode gets him running right away.
 
-**Cursor gap** sets how much space to leave in front of his paws when he catches up, relative to his size. The default of 4% puts the dot within a short tap. With a wider gap, Kotya keeps the same short stroke and a gold ripple marks the click. Both movement modes work with the normal arrow or the gold dot. The desktop app remembers your choices.
+**Cursor gap** sets how much space to leave in front of his paws when he catches up, relative to his size. The default of 4% puts the dot within a short tap. With a wider gap, Kotya keeps the same short stroke and a gold ripple marks the click. Both movement modes work with any cursor style or the system pointer.
 
 | Gesture | Cat reaction |
 | --- | --- |
@@ -54,6 +54,14 @@ In both modes, the pointer can move up to 10 pixels around a resting cat or 24 p
 Click an action below the playground to try it. **Sprite sheet** samples all 18 animations. Select one to open **Mechanism**, with eight directions, frame stepping, speed controls and an optional joint overlay.
 
 ![Ginger in the Mechanism view](docs/mechanism.png)
+
+## Choose a cursor
+
+Open **Playground → Cursor** to choose **Dot**, **Arrow**, **Ring**, **Crosshair**, **Paw** or **Heart**. The default is the gold dot. Aim with the tip of the arrow or the center of any other style. The cursor shrinks around the click point when Kotya taps.
+
+Switch **Replace pointer** off to use your system pointer. Turn it back on to restore the style you picked.
+
+![Kotya's six cursor styles with Paw selected](docs/cursors.png)
 
 ## Choose a face
 

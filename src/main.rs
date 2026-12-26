@@ -201,12 +201,17 @@ impl Runtime {
             m.current
         };
         format!(
-            "{} · {} · {} · {} · {} · {}\n",
+            "{} · {} · {} · {} · {} · {} · {}\n",
             m.backend,
             mode,
             m.settings.movement.name(),
             m.settings.coat.name(),
             m.settings.face.name(),
+            if m.settings.replace {
+                m.settings.cursor_style.name()
+            } else {
+                "System"
+            },
             action.name()
         )
     }

@@ -203,6 +203,30 @@ pub struct Look {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CursorStyle {
+    #[default]
+    Dot,
+    Arrow,
+    Ring,
+    Crosshair,
+    Paw,
+    Heart,
+}
+impl CursorStyle {
+    pub const ALL: [Self; 6] = [
+        Self::Dot,
+        Self::Arrow,
+        Self::Ring,
+        Self::Crosshair,
+        Self::Paw,
+        Self::Heart,
+    ];
+    pub fn name(self) -> &'static str {
+        ["Dot", "Arrow", "Ring", "Crosshair", "Paw", "Heart"][self as usize]
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Movement {
     #[default]
     Pull,
@@ -232,6 +256,7 @@ pub struct Settings {
     pub gap: f64,
     pub size: f64,
     pub replace: bool,
+    pub cursor_style: CursorStyle,
     pub sound: bool,
     pub volume: f64,
     pub sleep_after: f64,
@@ -278,6 +303,7 @@ impl Default for Settings {
             gap: Self::MIN_GAP,
             size: 56.,
             replace: true,
+            cursor_style: CursorStyle::default(),
             sound: false,
             volume: 0.45,
             sleep_after: 15.,
@@ -1274,6 +1300,7 @@ mod tests {
         let mut s: Settings = serde_json::from_str(r#"{"coat":"Snow","replace":false}"#).unwrap();
         assert_eq!(s.coat, Coat::Snow);
         assert_eq!(s.face, Face::Classic);
+        assert_eq!(s.cursor_style, CursorStyle::Dot);
         assert!(!s.replace);
         assert_eq!(s.movement, Movement::Pull);
         assert_eq!(s.gap, Settings::default().gap);
@@ -1282,6 +1309,7 @@ mod tests {
         assert_eq!(s.chase_speed, 100.);
         s.movement = Movement::Chase;
         s.face = Face::Cheeky;
+        s.cursor_style = CursorStyle::Paw;
         s.gap = 31.;
         s.pull_turn_speed = 80.;
         s.chase_turn_speed = 40.;

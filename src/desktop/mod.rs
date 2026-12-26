@@ -43,7 +43,8 @@ impl Part {
     fn tile(self, point: Pt, origin: Pt, dimensions: Pt, size: f64, scale: i32) -> Tile {
         let side = match self {
             Self::Cat => (size * 3.6).ceil() as i32 + 12,
-            Self::Marker => 14,
+            // The arrow extends down and right from its hot spot.
+            Self::Marker => 48,
         };
         let local = point - origin;
         let corner = |coord: f64, limit: f64| {
@@ -77,7 +78,7 @@ impl Tile {
         art::image(pixel, pixel, |c| {
             c.scale(self.scale as f64, self.scale as f64);
             if self.part == Part::Marker {
-                art::pointer_dot(c, self.local, s.size, pose);
+                art::cursor::draw(c, self.local, s.size, pose, s.cursor_style);
                 return;
             }
             let lag = track.position - track.foot_target();
