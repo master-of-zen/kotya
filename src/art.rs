@@ -546,9 +546,12 @@ pub struct Cursor {
 const SIDE_MARGIN: f64 = 0.42;
 const RIPPLE_RADIUS: f64 = 17.;
 
-pub fn max_cursor_size(width: f64, settings: &Settings) -> f64 {
-    // Allow room on either side when the pointer is at the top center.
-    (width * 0.5 - settings.marker_radius()) / (SIDE_MARGIN + settings.reach_ratio())
+pub fn max_cursor_size(bounds: Pt, settings: &Settings) -> f64 {
+    // Leave a route around the pointer on both axes, even at the widest gap.
+    let radius = settings.marker_radius();
+    let width = (bounds.0 * 0.5 - radius) / (SIDE_MARGIN + settings.reach_ratio());
+    let height = (bounds.1 * 0.5 - radius) / (0.46 + settings.reach_ratio());
+    width.min(height)
 }
 
 pub fn max_demo_size(room: f64, settings: &Settings) -> f64 {
@@ -672,16 +675,6 @@ fn dot(c: &Context, p: Pt, radius: f64) {
     for (r, col) in [(1., 0xffffff), (0.77, 0x171520), (0.51, 0xffca41)] {
         oval(c, p, radius * r, radius * r, col);
     }
-}
-
-fn pointer_dot(c: &Context, p: Pt, size: f64, pose: Pose) {
-    let press = Tap::new(pose).map_or(0., |tap| tap.press);
-    let radius = DOT_RADIUS;
-    dot(
-        c,
-        p,
-        radius + ((3.4 * size / 80.).clamp(2.1, radius) - radius) * press,
-    );
 }
 
 pub fn draw_cat(
@@ -1371,7 +1364,7 @@ mod tests {
                         );
                     });
                     let mut marker = image(48, 48, |c| {
-                        cursor::draw(c, Pt(24., 24.), size, pose, cursor_style);
+                        cursor::draw(c, Pt(24., 24.), pose, &s);
                     });
                     let cat = cat.data().unwrap();
                     let marker = marker.data().unwrap();

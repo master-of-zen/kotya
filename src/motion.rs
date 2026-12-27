@@ -257,6 +257,8 @@ pub struct Settings {
     pub size: f64,
     pub replace: bool,
     pub cursor_style: CursorStyle,
+    /// Scale all custom cursor styles around their hot spot, in percent.
+    pub cursor_size: f64,
     pub sound: bool,
     pub volume: f64,
     pub sleep_after: f64,
@@ -269,6 +271,8 @@ impl Settings {
     pub const MAX_TURN_SPEED: f64 = 100.;
     pub const MIN_CHASE_SPEED: f64 = 25.;
     pub const MAX_CHASE_SPEED: f64 = 200.;
+    pub const MIN_CURSOR_SIZE: f64 = 50.;
+    pub const MAX_CURSOR_SIZE: f64 = 200.;
 
     fn turn_fraction(&self, dt: f64) -> f64 {
         let speed = match self.movement {
@@ -289,17 +293,22 @@ impl Settings {
         36. / 80. + self.gap / 100.
     }
 
+    pub fn cursor_scale(&self) -> f64 {
+        self.cursor_size / 100.
+    }
+
     pub fn marker_radius(&self) -> f64 {
         if !self.replace {
             return DOT_RADIUS;
         }
-        match self.cursor_style {
+        let radius = match self.cursor_style {
             CursorStyle::Dot => DOT_RADIUS,
             CursorStyle::Arrow => 22.,
             CursorStyle::Ring => 7.5,
             CursorStyle::Crosshair => 10.,
             CursorStyle::Paw | CursorStyle::Heart => 9.,
-        }
+        };
+        radius * self.cursor_scale()
     }
 
     pub fn cursor_distance(&self, size: f64, forward: Pt) -> f64 {
@@ -307,7 +316,11 @@ impl Settings {
             // Only the part of the arrow pointing back towards the cat
             // needs clearance. Project its outer corners onto the approach.
             let Pt(x, y) = forward;
-            ((-12. * x - 10. * y).max(-7. * x - 18. * y).max(-14.7 * y) + 2.2).max(DOT_RADIUS)
+            ARROW_POINTS
+                .iter()
+                .map(|Pt(px, py)| -px * x - py * y + ARROW_OUTLINE)
+                .fold(DOT_RADIUS, f64::max)
+                * self.cursor_scale()
         } else {
             self.marker_radius()
         };
@@ -334,6 +347,7 @@ impl Default for Settings {
             size: 56.,
             replace: true,
             cursor_style: CursorStyle::default(),
+            cursor_size: 100.,
             sound: false,
             volume: 0.45,
             sleep_after: 15.,
@@ -356,6 +370,15 @@ pub const TAKEOFF: f64 = 0.14;
 pub const TOUCHDOWN: f64 = 0.74;
 
 pub const DOT_RADIUS: f64 = 4.35;
+pub const ARROW_OUTLINE: f64 = 2.2;
+pub const ARROW_POINTS: [Pt; 6] = [
+    Pt(12., 10.),
+    Pt(6.9, 10.),
+    Pt(10., 16.5),
+    Pt(7., 18.),
+    Pt(3.9, 11.4),
+    Pt(0., 14.7),
+];
 // Measure from the last place Kotya settled, not from the last mouse event.
 const REST_RADIUS: f64 = 10.;
 const NAP_RADIUS: f64 = 24.;
@@ -1411,6 +1434,7 @@ mod tests {
         assert_eq!(s.coat, Coat::Snow);
         assert_eq!(s.face, Face::Classic);
         assert_eq!(s.cursor_style, CursorStyle::Dot);
+        assert_eq!(s.cursor_size, 100.);
         assert!(!s.replace);
         assert_eq!(s.movement, Movement::Pull);
         assert_eq!(s.gap, Settings::default().gap);
@@ -1420,6 +1444,7 @@ mod tests {
         s.movement = Movement::Chase;
         s.face = Face::Cheeky;
         s.cursor_style = CursorStyle::Paw;
+        s.cursor_size = 155.;
         s.gap = 31.;
         s.pull_turn_speed = 80.;
         s.chase_turn_speed = 40.;

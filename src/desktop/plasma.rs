@@ -364,7 +364,7 @@ impl Plasma {
             pool,
         })
     }
-    fn output(&self, part: Part, point: Pt, size: f64) -> Option<(WlOutput, Tile)> {
+    fn output(&self, part: Part, point: Pt, settings: &Settings) -> Option<(WlOutput, Tile)> {
         for output in self.state.outputs.outputs() {
             let Some(info) = self.state.outputs.info(&output) else {
                 continue;
@@ -379,7 +379,7 @@ impl Plasma {
             if p.0 >= 0. && p.1 >= 0. && p.0 < dims.0 && p.1 < dims.1 {
                 return Some((
                     output,
-                    part.tile(point, origin, dims, size, info.scale_factor.clamp(1, 4)),
+                    part.tile(point, origin, dims, settings, info.scale_factor.clamp(1, 4)),
                 ));
             }
         }
@@ -430,7 +430,7 @@ impl Desktop for Plasma {
                 self.state.surfaces[i] = None;
                 continue;
             };
-            let Some((output, tile)) = self.output(part, point, s.size) else {
+            let Some((output, tile)) = self.output(part, point, s) else {
                 // A straight run can cross empty space between offset monitors.
                 if part == Part::Cat && point != track.input.point {
                     self.state.surfaces[i] = None;

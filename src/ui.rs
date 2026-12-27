@@ -610,9 +610,39 @@ fn settings(m: &Shared, stack: &gtk::Stack) -> (gtk::Box, gtk::Switch) {
     panel.append(&speeds);
     let dimensions = pair();
     let model = m.clone();
-    dimensions.append(&slider("Size", 28., 112., config.size, " px", move |v| {
-        model.borrow_mut().settings.size = v
-    }));
+    dimensions.append(&slider(
+        "Cat size",
+        28.,
+        112.,
+        config.size,
+        " px",
+        move |v| model.borrow_mut().settings.size = v,
+    ));
+    let model = m.clone();
+    let cursor_size = slider(
+        "Cursor size",
+        Settings::MIN_CURSOR_SIZE,
+        Settings::MAX_CURSOR_SIZE,
+        config.cursor_size,
+        "%",
+        move |v| model.borrow_mut().settings.cursor_size = v,
+    );
+    cursor_size.set_sensitive(config.replace);
+    cursor_size.set_tooltip_text(Some(
+        "Resize the custom pointer. 100% is its original size.",
+    ));
+    dimensions.append(&cursor_size);
+    panel.append(&dimensions);
+    let spacing = pair();
+    let model = m.clone();
+    spacing.append(&slider(
+        "Nap after",
+        6.,
+        60.,
+        config.sleep_after,
+        " s",
+        move |v| model.borrow_mut().settings.sleep_after = v,
+    ));
     let model = m.clone();
     let gap = slider(
         "Cursor gap",
@@ -625,8 +655,8 @@ fn settings(m: &Shared, stack: &gtk::Stack) -> (gtk::Box, gtk::Switch) {
     gap.set_tooltip_text(Some(
         "Leave a small gap for a toe tap. Wider gaps keep the same short paw stroke.",
     ));
-    dimensions.append(&gap);
-    panel.append(&dimensions);
+    spacing.append(&gap);
+    panel.append(&spacing);
     panel.append(&gtk::Separator::new(Horizontal));
     let replace = gtk::Switch::new();
     replace.set_tooltip_text(Some(
@@ -634,25 +664,23 @@ fn settings(m: &Shared, stack: &gtk::Stack) -> (gtk::Box, gtk::Switch) {
     ));
     replace.set_active(config.replace);
     let model = m.clone();
-    replace.connect_active_notify(move |sw| model.borrow_mut().settings.replace = sw.is_active());
-    panel.append(&field("Replace pointer", &replace));
+    replace.connect_active_notify(move |sw| {
+        model.borrow_mut().settings.replace = sw.is_active();
+        cursor_size.set_sensitive(sw.is_active());
+    });
+    let other = row(18);
+    let switches = column(8);
+    switches.append(&field("Replace pointer", &replace));
     let sound = gtk::Switch::new();
     sound.set_active(config.sound);
-    panel.append(&field("Cat sounds", &sound));
-    let other = pair();
-    let model = m.clone();
-    other.append(&slider(
-        "Nap after",
-        6.,
-        60.,
-        config.sleep_after,
-        " s",
-        move |v| model.borrow_mut().settings.sleep_after = v,
-    ));
+    switches.append(&field("Cat sounds", &sound));
+    other.append(&switches);
     let model = m.clone();
     let volume = slider("Volume", 0., 100., config.volume * 100., "%", move |v| {
         model.borrow_mut().settings.volume = v / 100.
     });
+    spread(&volume);
+    volume.set_valign(Align::Center);
     volume.set_sensitive(config.sound);
     other.append(&volume);
     panel.append(&other);
@@ -774,6 +802,7 @@ fn make_stage(m: &Shared, lab: bool) -> gtk::DrawingArea {
     let model = m.clone();
     stage.set_draw_func(move |_, c, w, h| {
         let (w, h) = (w as f64, h as f64);
+        c.save().unwrap();
         stage_background(c, w, h, lab);
         let m = model.borrow();
         let pose = if lab {
@@ -799,7 +828,7 @@ fn make_stage(m: &Shared, lab: bool) -> gtk::DrawingArea {
                 size = size.min(h * 0.55);
             }
         } else if m.stage_pos.is_some() {
-            size = size.min(art::max_cursor_size(w, &m.settings));
+            size = size.min(art::max_cursor_size(Pt(w, h), &m.settings));
         } else {
             size = size.min(art::max_demo_size((h - p.1).min(w * 0.5), &m.settings));
         }
@@ -840,11 +869,6 @@ fn make_stage(m: &Shared, lab: bool) -> gtk::DrawingArea {
             }
         }
         art::draw_cat(c, p, size, m.settings.look(), pose, lab && m.bones, cursor);
-        if let Some(cursor) = cursor
-            && (m.stage_pos.is_none() || m.settings.replace)
-        {
-            art::cursor::draw(c, cursor.point, size, pose, m.settings.cursor_style);
-        }
         c.select_font_face("Sans", cairo::FontSlant::Normal, cairo::FontWeight::Bold);
         c.set_font_size(12.3);
         art::color(c, 0x585267, 1.);
@@ -856,6 +880,13 @@ fn make_stage(m: &Shared, lab: bool) -> gtk::DrawingArea {
             let tip = "Move, click or drag here";
             c.move_to((w - c.text_extents(tip).unwrap().width()) / 2., h - 18.);
             c.show_text(tip).unwrap();
+        }
+        // The stage's rounded corners must not hide the replacement cursor.
+        c.restore().unwrap();
+        if let Some(cursor) = cursor
+            && (m.stage_pos.is_none() || m.settings.replace)
+        {
+            art::cursor::draw(c, cursor.point, pose, &m.settings);
         }
     });
     if !lab {

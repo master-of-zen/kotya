@@ -125,10 +125,12 @@ for round in 1 2; do
             xdotool mousemove --window "$win" 726 126 click 1
             xdotool mousemove --window "$win" 627 255 click 1
             check_mode 'Starry · Paw'
-            xdotool mousemove --window "$win" 753 476 click 1
+            xdotool mousemove --window "$win" 751 436 click 1 key End
+            xdotool mousemove --window "$win" 633 534 click 1
             sleep .25
             check_mode 'Starry · System'
-            xdotool mousemove --window "$win" 753 476 click 1
+            xdotool mousemove --window "$win" 658 435 click 1
+            xdotool mousemove --window "$win" 633 534 click 1
             sleep .25
             check_mode 'Starry · Paw'
             xdotool mousemove 1050 720
@@ -137,6 +139,7 @@ for round in 1 2; do
             grep -q '"pull_turn_speed": 100.0' "$config"
             grep -q '"chase_turn_speed": 10.0' "$config"
             grep -q '"chase_speed": 200.0' "$config"
+            grep -q '"cursor_size": 200.0' "$config"
         fi
     fi
     "$KOTYA_BIN" --pause
@@ -159,6 +162,7 @@ if [[ $XDG_SESSION_TYPE == x11 ]]; then
     sleep .9
     win=$(xdotool search --onlyvisible --name '^Kotya$' | head -n1)
     [[ $("$KOTYA_BIN" --preview --status) == *"Starry · Paw"* ]]
+    xdotool mousemove --window "$win" 658 435 click 1 key Home
     xdotool mousemove --window "$win" 551 377 click 1
     xdotool mousemove --window "$win" 680 377 click 1
     xdotool mousemove --window "$win" 720 126 click 1

@@ -1,10 +1,10 @@
-use super::{HONEY, INK, Tap, WHITE, color, dot, ellipse, fill, oval, pointer_dot, stroke};
-use crate::motion::{Action, CursorStyle, Pose, Pt};
+use super::{HONEY, INK, Tap, WHITE, color, dot, ellipse, fill, oval, stroke};
+use crate::motion::{ARROW_OUTLINE, ARROW_POINTS, CursorStyle, DOT_RADIUS, Pose, Pt, Settings};
 use cairo::{Context, LineCap, LineJoin};
 
 // Two keylines keep the silhouette visible over both light and dark windows.
 fn outline(c: &Context, inside: u32) {
-    for (ink, width) in [(WHITE, 4.4), (INK, 2.4)] {
+    for (ink, width) in [(WHITE, 2. * ARROW_OUTLINE), (INK, 2.4)] {
         color(c, ink, 1.);
         c.set_line_width(width);
         c.stroke_preserve().unwrap();
@@ -14,14 +14,7 @@ fn outline(c: &Context, inside: u32) {
 
 fn arrow(c: &Context) {
     c.move_to(0., 0.);
-    for (x, y) in [
-        (12., 10.),
-        (6.9, 10.),
-        (10., 16.5),
-        (7., 18.),
-        (3.9, 11.4),
-        (0., 14.7),
-    ] {
+    for Pt(x, y) in ARROW_POINTS {
         c.line_to(x, y);
     }
     c.close_path();
@@ -72,24 +65,37 @@ fn heart(c: &Context) {
     oval(c, Pt(-2.95, -2.45), 1.1, 0.95, WHITE);
 }
 
-/// The arrow's tip and the centers of the other shapes stay on the live click point.
-pub fn draw(c: &Context, p: Pt, size: f64, pose: Pose, style: CursorStyle) {
-    let paint = match style {
-        CursorStyle::Dot => return pointer_dot(c, p, size, pose),
-        CursorStyle::Arrow => arrow,
-        CursorStyle::Ring => ring,
-        CursorStyle::Crosshair => crosshair,
-        CursorStyle::Paw => paw,
-        CursorStyle::Heart => heart,
-    };
-    let scale = 1. - 0.22 * Tap::new(pose).map_or(0., |tap| tap.press);
+fn paint(c: &Context, p: Pt, style: CursorStyle, scale: f64) {
     c.save().unwrap();
     c.translate(p.0, p.1);
     c.scale(scale, scale);
     c.set_line_cap(LineCap::Round);
     c.set_line_join(LineJoin::Round);
-    paint(c);
+    match style {
+        CursorStyle::Dot => dot(c, Pt::default(), DOT_RADIUS),
+        CursorStyle::Arrow => arrow(c),
+        CursorStyle::Ring => ring(c),
+        CursorStyle::Crosshair => crosshair(c),
+        CursorStyle::Paw => paw(c),
+        CursorStyle::Heart => heart(c),
+    }
     c.restore().unwrap();
+}
+
+/// Scale around the arrow tip or the center of each other style.
+pub fn draw(c: &Context, p: Pt, pose: Pose, settings: &Settings) {
+    let press = Tap::new(pose).map_or(0., |tap| tap.press);
+    let shrink = if settings.cursor_style == CursorStyle::Dot {
+        0.45
+    } else {
+        0.22
+    };
+    paint(
+        c,
+        p,
+        settings.cursor_style,
+        settings.cursor_scale() * (1. - shrink * press),
+    );
 }
 
 pub fn preview(c: &Context, center: Pt, style: CursorStyle) {
@@ -98,19 +104,24 @@ pub fn preview(c: &Context, center: Pt, style: CursorStyle) {
         CursorStyle::Arrow => (Pt(-6., -9.), 1.32),
         _ => (Pt::default(), 1.55),
     };
-    c.save().unwrap();
-    c.translate(center.0, center.1);
-    c.scale(zoom, zoom);
-    draw(c, tip, 56., Pose::new(Action::Idle, 0., 0.), style);
-    c.restore().unwrap();
+    paint(c, center + tip * zoom, style, zoom);
 }
 
 #[test]
 fn markers_shrink_on_press_around_the_same_hotspot() {
+    use crate::motion::Action;
     for style in CursorStyle::ALL {
         let coverage = |action| {
             let mut image = super::image(48, 48, |c| {
-                draw(c, Pt(24., 24.), 56., Pose::new(action, 0.4, 0.), style);
+                draw(
+                    c,
+                    Pt(24., 24.),
+                    Pose::new(action, 0.4, 0.),
+                    &Settings {
+                        cursor_style: style,
+                        ..Default::default()
+                    },
+                );
             });
             let data = image.data().unwrap();
             let (pixels, _) = data.as_chunks::<4>();

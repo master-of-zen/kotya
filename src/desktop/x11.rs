@@ -244,7 +244,7 @@ impl Desktop for X11 {
                 self.unmap(i)?;
                 continue;
             };
-            let tile = part.tile(anchor, Pt::default(), self.dimensions, s.size, 1);
+            let tile = part.tile(anchor, Pt::default(), self.dimensions, s, 1);
             let mut image = tile.render(track, pose, s);
             let n = tile.side as u16;
             self.conn.configure_window(

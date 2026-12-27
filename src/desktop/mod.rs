@@ -40,11 +40,15 @@ impl Part {
             Self::Marker => None,
         }
     }
-    fn tile(self, point: Pt, origin: Pt, dimensions: Pt, size: f64, scale: i32) -> Tile {
+    fn tile(self, point: Pt, origin: Pt, dimensions: Pt, s: &Settings, scale: i32) -> Tile {
         let side = match self {
-            Self::Cat => (size * 3.6).ceil() as i32 + 12,
-            // The arrow extends down and right from its hot spot.
-            Self::Marker => 48,
+            Self::Cat => {
+                let reach = s.size * s.reach_ratio() + s.marker_radius();
+                (s.size * 3.6 + 12.)
+                    .max(2. * (reach + s.size * 0.75))
+                    .ceil() as i32
+            }
+            Self::Marker => 2 * (s.marker_radius().ceil() as i32 + 2),
         };
         let local = point - origin;
         let corner = |coord: f64, limit: f64| {
@@ -78,7 +82,7 @@ impl Tile {
         art::image(pixel, pixel, |c| {
             c.scale(self.scale as f64, self.scale as f64);
             if self.part == Part::Marker {
-                art::cursor::draw(c, self.local, s.size, pose, s.cursor_style);
+                art::cursor::draw(c, self.local, pose, s);
                 return;
             }
             let lag = track.position - track.foot_target();
@@ -108,6 +112,45 @@ impl Tile {
 mod tests {
     use super::*;
     #[test]
+    fn every_marker_scales_around_its_hotspot_without_clipping() {
+        let p = Pt(500.45, 400.55);
+        for cursor_style in CursorStyle::ALL {
+            for scale in [1, 2] {
+                let mut area = 0;
+                for cursor_size in [50., 100., 200.] {
+                    let s = Settings {
+                        cursor_style,
+                        cursor_size,
+                        ..Default::default()
+                    };
+                    let tile = Part::Marker.tile(p, Pt::default(), Pt(1200., 800.), &s, scale);
+                    assert_eq!(tile.local + Pt(tile.left.into(), tile.top.into()), p);
+                    let mut image =
+                        tile.render(&Track::default(), Pose::new(Action::Idle, 0., 0.), &s);
+                    let n = image.width() as usize;
+                    let data = image.data().unwrap();
+                    let mut painted = 0;
+                    for (i, pixel) in data.as_chunks::<4>().0.iter().enumerate() {
+                        if *pixel != [0; 4] {
+                            assert!(
+                                (1..n - 1).contains(&(i % n)) && (1..n - 1).contains(&(i / n)),
+                                "{cursor_style:?} {cursor_size}%"
+                            );
+                            painted += 1;
+                        }
+                    }
+                    assert!(painted > area);
+                    area = painted;
+                    let system = Settings {
+                        replace: false,
+                        ..s
+                    };
+                    assert_eq!(system.marker_radius(), DOT_RADIUS);
+                }
+            }
+        }
+    }
+    #[test]
     fn resting_cat_pixels_stay_put_when_the_marker_moves() {
         let bounds = Pt(1920., 1080.);
         for movement in [Movement::Pull, Movement::Chase] {
@@ -128,7 +171,7 @@ mod tests {
                     );
                     let frame = |track: &Track, pose| {
                         assert_eq!(Part::Cat.anchor(track, &s), Some(point));
-                        let tile = Part::Cat.tile(point, Pt::default(), bounds, s.size, 1);
+                        let tile = Part::Cat.tile(point, Pt::default(), bounds, &s, 1);
                         tile.render(track, pose, &s).data().unwrap().to_vec()
                     };
                     let pose = track.advance(now, &s);
@@ -182,7 +225,7 @@ mod tests {
             (Part::Marker, Pt(0., 0.), 2, track.input.point),
         ] {
             let point = part.anchor(&track, &s).unwrap();
-            let tile = part.tile(point, origin, Pt(1920., 1080.), s.size, scale);
+            let tile = part.tile(point, origin, Pt(1920., 1080.), &s, scale);
             assert!(
                 (tile.local + Pt(tile.left.into(), tile.top.into()) + origin - expected).norm()
                     < 1e-6
@@ -198,9 +241,13 @@ mod tests {
     fn toes_touch_the_dot_on_press_and_leave_it_clear_at_rest() {
         let p = Pt(600., 400.);
         for (size, scale) in [(28., 3), (56., 1), (64., 1), (112., 2)] {
-            let tile = Part::Cat.tile(p, Pt::default(), Pt(1200., 800.), size, scale);
+            let s = Settings {
+                size,
+                ..Default::default()
+            };
+            let tile = Part::Cat.tile(p, Pt::default(), Pt(1200., 800.), &s, scale);
             // Hide the dot to inspect the pixels just under its near edge.
-            let radius = (3.4 * size / 80.).clamp(2.1, DOT_RADIUS);
+            let radius = 0.55 * DOT_RADIUS;
             let x = (tile.local.0 * scale as f64) as usize;
             let y = ((tile.local.1 - radius) * scale as f64).floor() as usize;
             for movement in [Movement::Pull, Movement::Chase] {
@@ -251,7 +298,7 @@ mod tests {
                     size,
                     ..Settings::default()
                 };
-                let tile = Part::Cat.tile(point, Pt::default(), Pt(1200., 800.), size, scale);
+                let tile = Part::Cat.tile(point, Pt::default(), Pt(1200., 800.), &s, scale);
                 let contacts = |track: &Track, pose| {
                     let mut frame = tile.render(track, pose, &s);
                     let stride = frame.stride() as usize;
@@ -303,13 +350,13 @@ mod tests {
         let screen = Pt(1920., 1080.);
         for (size, scale) in [(28., 3), (56., 1), (112., 2)] {
             for p in [origin, Pt(-1., 1079.), Pt(-900., 540.), Pt(-801., 13.)] {
-                let tile = Part::Cat.tile(p, origin, screen, size, scale);
                 for replace in [true, false] {
                     let s = Settings {
                         size,
                         replace,
                         ..Default::default()
                     };
+                    let tile = Part::Cat.tile(p, origin, screen, &s, scale);
                     for (buttons, action) in
                         [(1, Action::Left), (2, Action::Right), (4, Action::Both)]
                     {
@@ -352,7 +399,7 @@ mod tests {
                         assert_eq!(marker, replace.then_some(p));
                         if let Some(point) = marker {
                             // The small gold center is antialiased at 1×.
-                            let tile = Part::Marker.tile(point, origin, screen, size, scale);
+                            let tile = Part::Marker.tile(point, origin, screen, &s, scale);
                             let mut dot = tile.render(&track, pose, &s);
                             let i = (tile.local.1 as usize * dot.stride() as usize
                                 + tile.local.0 as usize * 4)
@@ -373,7 +420,7 @@ mod tests {
     fn hot_spot_tracks_the_pointer_across_edges_and_scaled_outputs() {
         for p in [Pt(-1920., 0.), Pt(-1., 1079.), Pt(-603., 550.)] {
             let origin = Pt(-1920., 0.);
-            let tile = Part::Marker.tile(p, origin, Pt(1920., 1080.), 56., 2);
+            let tile = Part::Marker.tile(p, origin, Pt(1920., 1080.), &Settings::default(), 2);
             assert_eq!(
                 tile.local + Pt(tile.left.into(), tile.top.into()) + origin,
                 p

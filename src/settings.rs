@@ -12,6 +12,9 @@ impl Settings {
             .and_then(|d| serde_json::from_slice(&d).ok())
             .unwrap_or_default();
         s.size = s.size.clamp(28., 112.);
+        s.cursor_size = s
+            .cursor_size
+            .clamp(Self::MIN_CURSOR_SIZE, Self::MAX_CURSOR_SIZE);
         s.gap = s.gap.clamp(Self::MIN_GAP, Self::MAX_GAP);
         s.pull_turn_speed = s
             .pull_turn_speed

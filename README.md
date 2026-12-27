@@ -59,7 +59,7 @@ Click an action below the playground to try it. **Sprite sheet** samples all 18 
 
 Open **Playground → Cursor** to choose **Dot**, **Arrow**, **Ring**, **Crosshair**, **Paw** or **Heart**. The default is the gold dot. Aim with the tip of the arrow or the center of any other style. The cursor shrinks around the click point when Kotya taps.
 
-Switch **Replace pointer** off to use your system pointer. Turn it back on to restore the style you picked.
+Adjust **Cursor size** from 50% to 200% independently of **Cat size**. The click point stays fixed. Switch **Replace pointer** off to use your system pointer. Turn it back on to restore your chosen style and size.
 
 ![Kotya's six cursor styles with Paw selected](docs/cursors.png)
 
