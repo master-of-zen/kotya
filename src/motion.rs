@@ -284,6 +284,36 @@ impl Settings {
         1. - (-dt * rate).exp()
     }
 
+    pub fn reach_ratio(&self) -> f64 {
+        // Resting toes end 36 units in front of an 80-unit cat.
+        36. / 80. + self.gap / 100.
+    }
+
+    pub fn marker_radius(&self) -> f64 {
+        if !self.replace {
+            return DOT_RADIUS;
+        }
+        match self.cursor_style {
+            CursorStyle::Dot => DOT_RADIUS,
+            CursorStyle::Arrow => 22.,
+            CursorStyle::Ring => 7.5,
+            CursorStyle::Crosshair => 10.,
+            CursorStyle::Paw | CursorStyle::Heart => 9.,
+        }
+    }
+
+    pub fn cursor_distance(&self, size: f64, forward: Pt) -> f64 {
+        let padding = if self.replace && self.cursor_style == CursorStyle::Arrow {
+            // Only the part of the arrow pointing back towards the cat
+            // needs clearance. Project its outer corners onto the approach.
+            let Pt(x, y) = forward;
+            ((-12. * x - 10. * y).max(-7. * x - 18. * y).max(-14.7 * y) + 2.2).max(DOT_RADIUS)
+        } else {
+            self.marker_radius()
+        };
+        size * self.reach_ratio() + padding
+    }
+
     pub fn look(&self) -> Look {
         Look {
             coat: self.coat,
@@ -325,6 +355,7 @@ pub const PAW_HOLD: f64 = 0.56;
 pub const TAKEOFF: f64 = 0.14;
 pub const TOUCHDOWN: f64 = 0.74;
 
+pub const DOT_RADIUS: f64 = 4.35;
 // Measure from the last place Kotya settled, not from the last mouse event.
 const REST_RADIUS: f64 = 10.;
 const NAP_RADIUS: f64 = 24.;
@@ -397,7 +428,9 @@ impl Shake {
 #[derive(Default)]
 pub struct Track {
     pub input: Sample,
+    // The lead point reaches the target. The cat stops one paw reach behind it.
     pub position: Pt,
+    approach: Pt,
     // The real pointer is always live. This destination only follows a
     // deliberate movement, so incidental motion can't drag a resting cat.
     target: Pt,
@@ -421,6 +454,43 @@ pub struct Track {
     pub sound: Option<Action>,
 }
 impl Track {
+    /// Follow the path actually travelled, even when the pointer dodges a
+    /// leap. Leave the offset alone while resting or tapping.
+    pub fn approach(&self) -> Pt {
+        self.approach
+    }
+
+    fn follow_approach(&mut self, step: Pt, reach: f64, response: f64) {
+        let travel = step.norm();
+        if travel < 1e-6 {
+            return;
+        }
+        let forward = step * (1. / travel);
+        let change = (forward - self.approach).norm() * reach;
+        let available = travel + (self.destination() - self.position).norm();
+        if change <= available + 1e-6 {
+            // Shift the offset along a straight line while running. This
+            // keeps the body from circling around the pointer on reversals.
+            let transition = (change * 1.5).min(available).max(travel);
+            self.approach = self.approach.mix(forward, travel / transition);
+        } else {
+            // A short correction has too little room to swap sides. Step
+            // around the marker instead of flipping through it.
+            let yaw = self.approach.0.atan2(self.approach.1);
+            let turn = forward.0.atan2(forward.1) - yaw;
+            let limit = travel / reach;
+            let next = yaw + (turn.sin().atan2(turn.cos()) * response).clamp(-limit, limit);
+            self.approach = Pt(next.sin(), next.cos());
+        }
+    }
+
+    pub fn destination(&self) -> Pt {
+        match self.pursuit {
+            Pursuit::Leaping { goal, .. } => goal,
+            _ => self.foot_target(),
+        }
+    }
+
     /// Keep the body planted while waking and on its own path during a leap.
     /// The marker and click effects always use the live pointer.
     pub fn foot_target(&self) -> Pt {
@@ -541,6 +611,7 @@ impl Track {
         let pressed = input.buttons & !self.input.buttons;
         if !self.ready {
             self.position = input.point;
+            self.approach = Pt(0., 1.);
             self.target = input.point;
             self.last_frame = now;
             self.last_action = now;
@@ -638,12 +709,16 @@ impl Track {
                 }
             }
         }
-        let velocity = ((self.position - previous).norm() / dt.max(0.001)).min(2400.);
+        let step = self.position - previous;
+        let reach = settings.cursor_distance(settings.size, self.approach);
+        let response = settings.turn_fraction(dt);
+        self.follow_approach(step, reach, response);
+        let velocity = (step.norm() / dt.max(0.001)).min(2400.);
         self.speed += (velocity - self.speed) * (1. - (-dt * 18.).exp());
         let run = self.speed > 480.;
         if delta.norm() > if chasing { 0.01 } else { 1. } {
             let angle = delta.0.atan2(delta.1) - self.yaw;
-            self.yaw += angle.sin().atan2(angle.cos()) * settings.turn_fraction(dt);
+            self.yaw += angle.sin().atan2(angle.cos()) * response;
         }
         let max_stride = if chasing { 5.4 } else { 3.6 };
         self.stride = (self.stride + dt * (0.9 + self.speed / 350.).min(max_stride)).fract();
@@ -664,8 +739,13 @@ impl Track {
         } else {
             Pose::new(Idle, (still / Idle.duration()).fract(), front)
         };
+        // The last running frame must face the same way as the resting
+        // stance, even when the mouse reversed by just a few pixels.
+        let align = 1. - smooth((self.target - self.position).norm() / reach);
+        let angle = self.approach.0.atan2(self.approach.1) - self.yaw;
+        let facing = self.yaw + angle.sin().atan2(angle.cos()) * align;
         if self.dragging {
-            return Pose::new(Yarn, self.stride, self.yaw);
+            return Pose::new(Yarn, self.stride, facing);
         }
         if let Some((action, t)) = self.reaction {
             if chasing && action.is_tap() && self.position != self.target {
@@ -676,7 +756,7 @@ impl Track {
                 } else if self.input.buttons == 0 {
                     self.reaction = None;
                 }
-                return Pose::new(Run, self.stride, self.yaw);
+                return Pose::new(Run, self.stride, facing);
             }
             let mut phase = (now - t) / action.duration();
             if self.input.buttons != 0 && action.is_tap() {
@@ -705,10 +785,10 @@ impl Track {
             return Pose::new(Loading, (now / Loading.duration()).fract(), -0.35);
         }
         if chasing && delta.norm() > 0.01 {
-            return Pose::new(Run, self.stride, self.yaw);
+            return Pose::new(Run, self.stride, facing);
         }
         if !chasing && (self.speed > 22. || delta.norm() > 1.5) {
-            return Pose::new(if run { Run } else { Walk }, self.stride, self.yaw);
+            return Pose::new(if run { Run } else { Walk }, self.stride, facing);
         }
         if self.input.buttons != 0 {
             return rest.tap(Action::tap_for_buttons(self.input.buttons), PAW_HOLD);
@@ -1016,6 +1096,36 @@ mod tests {
                 assert!((turn(50., hz) - original_pull).abs() < 1e-9);
                 assert!((turn(100., hz) - arc).abs() < 1e-9);
             }
+        }
+    }
+
+    #[test]
+    fn short_reversals_finish_facing_the_marker_without_flipping() {
+        for (size, gap, distance) in [(56., 4., 12.), (112., 40., 150.)] {
+            let s = Settings {
+                size,
+                gap,
+                movement: Movement::Chase,
+                ..Settings::default()
+            };
+            let mut tr = stationary();
+            tr.feed(
+                Sample {
+                    point: Pt(0., -distance),
+                    ..Sample::default()
+                },
+                0.,
+                s.sleep_after,
+            );
+            for frame in 1..=30 {
+                let pose = tr.advance(f64::from(frame) / 60., &s);
+                if tr.position == tr.input.point {
+                    let facing = Pt(pose.yaw.sin(), pose.yaw.cos());
+                    assert!((facing - tr.approach()).norm() < 1e-6);
+                    break;
+                }
+            }
+            assert_eq!(tr.position, tr.input.point);
         }
     }
 

@@ -88,10 +88,11 @@ impl Tile {
             };
             let pos = art::cursor_center(
                 cat,
-                aim,
+                cat + (track.destination() - track.position),
                 Pt(self.side.into(), self.side.into()),
                 s.size,
-                s.gap,
+                s,
+                track.approach(),
                 &track.left_of_pointer,
             );
             let cursor = art::Cursor {
@@ -199,7 +200,7 @@ mod tests {
         for (size, scale) in [(28., 3), (56., 1), (64., 1), (112., 2)] {
             let tile = Part::Cat.tile(p, Pt::default(), Pt(1200., 800.), size, scale);
             // Hide the dot to inspect the pixels just under its near edge.
-            let radius = (3.4 * size / 80.).clamp(2.1, art::DOT_RADIUS);
+            let radius = (3.4 * size / 80.).clamp(2.1, DOT_RADIUS);
             let x = (tile.local.0 * scale as f64) as usize;
             let y = ((tile.local.1 - radius) * scale as f64).floor() as usize;
             for movement in [Movement::Pull, Movement::Chase] {

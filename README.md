@@ -37,7 +37,7 @@ Choose **Pull** or **Chase** under **Movement**. Pull keeps Kotya close on a sho
 
 In both modes, the pointer can move up to 10 pixels around a resting cat or 24 pixels while he's curling up or asleep. Small adjustments leave him in place and let his nap timer run. A longer movement wakes him where he fell asleep. A long dash in Chase mode gets him running right away.
 
-**Cursor gap** sets how much space to leave in front of his paws when he catches up, relative to his size. The default of 4% puts the dot within a short tap. With a wider gap, Kotya keeps the same short stroke and a gold ripple marks the click. Both movement modes work with any cursor style or the system pointer.
+Kotya stops on the side he approached from, facing the pointer. Near a screen edge he shifts along the edge to leave room for his paws. **Cursor gap** sets that space as a percentage of his size. The default of 4% puts the dot within a short tap. With a wider gap, Kotya keeps the same short stroke and a gold ripple marks the click. Both movement modes work with any cursor style or the system pointer.
 
 | Gesture | Cat reaction |
 | --- | --- |

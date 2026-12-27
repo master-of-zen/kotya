@@ -2,8 +2,8 @@
 // One set of joints drives the desktop overlay, the inspector and the sheet.
 pub mod cursor;
 use crate::motion::{
-    Action::*, Coat, Face, Look, PAW_CONTACT, PAW_HOLD, Pose, Pt, Settings, TAKEOFF, TOUCHDOWN,
-    smooth,
+    Action::*, Coat, DOT_RADIUS, Face, Look, PAW_CONTACT, PAW_HOLD, Pose, Pt, Settings, TAKEOFF,
+    TOUCHDOWN, smooth,
 };
 use cairo::{Context, Format, ImageSurface, LineCap, LineJoin};
 use std::cell::Cell;
@@ -543,33 +543,22 @@ pub struct Cursor {
     pub aim: Pt,
 }
 
-pub const DOT_RADIUS: f64 = 4.35;
 const SIDE_MARGIN: f64 = 0.42;
-const TOE_OFFSET: f64 = 36. / 80.;
 const RIPPLE_RADIUS: f64 = 17.;
 
-fn reach_ratio(gap: f64) -> f64 {
-    TOE_OFFSET + gap / 100.
-}
-
-pub fn max_cursor_size(width: f64, gap: f64) -> f64 {
+pub fn max_cursor_size(width: f64, settings: &Settings) -> f64 {
     // Allow room on either side when the pointer is at the top center.
-    (width * 0.5 - DOT_RADIUS) / (SIDE_MARGIN + reach_ratio(gap))
+    (width * 0.5 - settings.marker_radius()) / (SIDE_MARGIN + settings.reach_ratio())
 }
 
-pub fn max_demo_size(room: f64, gap: f64) -> f64 {
+pub fn max_demo_size(room: f64, settings: &Settings) -> f64 {
     // Reserve the full ring including its white outline before a tap starts.
-    (room - DOT_RADIUS) / (reach_ratio(gap) + (RIPPLE_RADIUS + 1.6) / 80.)
+    (room - settings.marker_radius()) / (settings.reach_ratio() + (RIPPLE_RADIUS + 1.6) / 80.)
 }
 
-pub fn demo_point(at: Pt, yaw: f64, size: f64, gap: f64) -> Pt {
-    at + Pt(yaw.sin(), yaw.cos()) * cursor_distance(size, gap)
-}
-
-fn cursor_distance(size: f64, gap: f64) -> f64 {
-    // The outlined resting toes end 36 units below the anchor (36 / 80).
-    // The marker keeps a fixed pixel radius even on the smallest cat.
-    size * reach_ratio(gap) + DOT_RADIUS
+pub fn demo_point(at: Pt, yaw: f64, size: f64, settings: &Settings) -> Pt {
+    let forward = Pt(yaw.sin(), yaw.cos());
+    at + forward * settings.cursor_distance(size, forward)
 }
 
 /// The tracking point follows the mouse. Keep the body outside the click
@@ -580,42 +569,57 @@ pub fn cursor_center(
     pointer: Pt,
     bounds: Pt,
     size: f64,
-    gap: f64,
+    settings: &Settings,
+    approach: Pt,
     was_left: &Cell<bool>,
 ) -> Pt {
-    let reach = cursor_distance(size, gap);
+    let reach = settings.cursor_distance(size, approach);
     let margin = size * SIDE_MARGIN;
     let top = size * 0.45;
-    let x = anchor.0.clamp(margin, bounds.0 - margin);
-    // At a side edge the horizontal offset already supplies part of the gap.
-    let rise = (reach * reach - (x - anchor.0).powi(2)).max(0.).sqrt();
-    let mut center = Pt(x, (anchor.1 - rise).clamp(top, bounds.1 - size * 0.46));
-    let to_tip = pointer - center;
-    // At the top, leave the pointer beside the cat, clear of his ears.
-    // Don't change sides while a chasing cat is still on the way.
-    let dy = if center.1 == top {
-        to_tip.1.max(0.)
-    } else {
-        to_tip.1
-    };
-    let dx = (reach * reach - dy * dy).max(0.).sqrt();
-    if to_tip.0.abs() < dx {
-        let left = pointer.0 - margin;
-        let right = bounds.0 - margin - pointer.0;
-        // At the top the sideways offset persists after arrival. Keep the
-        // approach side through zero lag and small reversals of direction.
-        let from_left = if pointer.1 < top + reach {
-            was_left.get()
-        } else {
-            to_tip.0 > 0.
+    let right = bounds.0 - margin;
+    let bottom = bounds.1 - size * 0.46;
+    let preferred = anchor - approach * reach;
+    let mut center = Pt(
+        preferred.0.clamp(margin, right),
+        preferred.1.clamp(top, bottom),
+    );
+    let away = preferred - pointer;
+    let distance = (center - pointer).norm();
+    let desired = away.norm();
+    let radius = desired.max(reach);
+    if distance < reach - 1e-6 || distance > radius + 1e-6 {
+        // Clamping against a screen edge can either cover the pointer or
+        // leave it out of reach. Slide along the edge to preserve the gap.
+        let mut best = f64::INFINITY;
+        let mut offer = |p: Pt| {
+            if (margin..=right).contains(&p.0) && (top..=bottom).contains(&p.1) {
+                let score = (p - preferred).norm();
+                let same_side = (p.0 < pointer.0) == was_left.get();
+                if score < best - 1. || ((score - best).abs() <= 1. && same_side) {
+                    best = score;
+                    center = p;
+                }
+            }
         };
-        let go_left = left >= dx && (from_left || right < dx);
-        center.0 = if go_left {
-            pointer.0 - dx
+        if desired > 1e-6 {
+            offer(pointer + away * (radius / desired));
         } else {
-            pointer.0 + dx
-        };
-        center.0 = center.0.clamp(margin, bounds.0 - margin);
+            offer(pointer - Pt(0., radius));
+        }
+        for sign in [-1., 1.] {
+            for y in [top, bottom] {
+                let dx2 = radius.powi(2) - (y - pointer.1).powi(2);
+                if dx2 >= 0. {
+                    offer(Pt(pointer.0 + sign * dx2.sqrt(), y));
+                }
+            }
+            for x in [margin, right] {
+                let dy2 = radius.powi(2) - (x - pointer.0).powi(2);
+                if dy2 >= 0. {
+                    offer(Pt(x, pointer.1 + sign * dy2.sqrt()));
+                }
+            }
+        }
     }
     was_left.set(center.0 < pointer.0);
     center
@@ -695,11 +699,20 @@ pub fn draw_cat(
     let tap = Tap::new(pose);
     let tapping = tap.map_or(&[][..], |tap| tap.legs);
     let pointer = cursor.map_or_else(
-        || demo_point(at, pose.yaw, size, Settings::MIN_GAP),
+        || demo_point(at, pose.yaw, size, &Settings::default()),
         |cur| cur.point,
     );
     let target = (cursor.map_or(pointer, |cur| cur.aim) - at) * (1. / scale);
     let click = (pointer - at) * (1. / scale);
+    // In profile the toes lie below the chest. Align the ground plane to
+    // the marker before posing the cat, independently of clicks and gait.
+    let profile = if cursor.is_some() {
+        smooth(1. - target.1.abs() / (target.norm() * 0.62).max(1.))
+    } else {
+        0.
+    };
+    let toe_line = Pt(0., (profile * 12.).min((at.1 / scale - 36.).max(0.)));
+    let at = at - toe_line * scale;
     let press = tap.map_or(0., |p| p.press);
     let lift = tap.map_or(0., |p| p.lift);
     let phase = TAU * t;
@@ -807,6 +820,14 @@ pub fn draw_cat(
         31. - bob + 6. * sit - 18. * curl - 13. * stretch + pitch - 2. * landing
             + arc * f64::from(a == Meow) * 6.,
     );
+    // A three-quarter rear view projects the far ear beyond the toes.
+    // Tuck the chin to keep the click point clear of the ear.
+    let tuck = if cursor.is_some() {
+        smooth((-dy - 0.28) / 0.33) * smooth((dx.abs() - 0.16) / 0.29)
+    } else {
+        0.
+    };
+    let head = head - forward * (6. * tuck);
     let tail0 = hip + Pt(0., -4.);
     let down = (sit + curl + fall).min(1.);
     let swing = (phase + 0.8).sin();
@@ -869,6 +890,9 @@ pub fn draw_cat(
             step_height + 3.,
         );
         foot = foot.mix(if front { chest } else { hip }, curl);
+        if front && matches!(a, Idle | Sit) {
+            foot.0 += dx * profile * (5. + 3. * sit);
+        }
         if front && a == Yarn {
             foot = foot.mix(project(33., side * 9., 8.), 0.85);
         }
@@ -878,8 +902,9 @@ pub fn draw_cat(
             if front {
                 let reach = project(length + 21., side * 9., 12. - 6. * dy.max(0.));
                 foot = foot.mix(reach, air);
-                let contact = forward * (target.norm() - 5.).clamp(0., 39.) + across * (side * 6.)
-                    - Pt(0., elevation);
+                let contact =
+                    toe_line + forward * (target.norm() - 5.).clamp(0., 39.) + across * (side * 6.)
+                        - Pt(0., elevation);
                 foot = foot + (contact - foot).limit(14.) * catch;
             } else {
                 foot = foot.mix(
@@ -897,7 +922,15 @@ pub fn draw_cat(
             let angle = click.0.atan2(click.1) - yaw;
             let turn = angle.sin().atan2(angle.cos()).clamp(-0.25, 0.25);
             let direction = forward * turn.cos() + across * turn.sin();
-            foot = tap.foot(foot, direction, across * side, click.norm());
+            let outward = across * side;
+            let rest = if cursor.is_some() && dy < -0.25 {
+                // From behind, the wrist is hidden by the head. Show only
+                // the short stroke that emerges past the silhouette.
+                forward * 26. + outward * 5.
+            } else {
+                foot - toe_line
+            };
+            foot = tap.foot(rest, direction, outward, click.norm()) + toe_line;
         }
         let mut knee = shoulder.mix(foot, 0.58) + Pt(-dx * k * 3.5, if front { 1. } else { -2. });
         if tapping.contains(&i) {
@@ -1084,7 +1117,7 @@ pub fn draw_cat(
         let spark = (PI * progress).sin();
         for angle in [0.1_f64, 0.9, PI - 0.9, PI - 0.1] {
             let ray = Pt(angle.cos(), angle.sin());
-            let start = target + ray * (10. + 5. * progress);
+            let start = target + toe_line + ray * (10. + 5. * progress);
             let end = start + ray * (6. * spark);
             line(c, &[start, end], 3.4 * spark, WHITE);
             line(c, &[start, end], 1.9 * spark, HONEY);
@@ -1100,7 +1133,7 @@ pub fn draw_cat(
         let radius = (RIPPLE_RADIUS - (RIPPLE_RADIUS - 4.) * (1. - f).powi(2)) * ripple_scale;
         let fade = 1. - smooth((f - 0.28) / 0.72);
         for (width, col) in [(3.2, WHITE), (1.65, 0xffa50d)] {
-            c.arc(click.0, click.1, radius, 0., TAU);
+            c.arc(click.0, click.1 + toe_line.1, radius, 0., TAU);
             color(c, col, fade);
             c.set_line_width(width * ripple_scale);
             c.stroke().unwrap();
@@ -1181,7 +1214,65 @@ pub fn image(w: i32, h: i32, draw: impl FnOnce(&Context)) -> ImageSurface {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::motion::{Action, direction};
+    use crate::motion::{Action, CursorStyle, Movement, Sample, Track, direction};
+
+    #[test]
+    fn short_runs_and_pounces_stop_on_the_approach_side_and_stay_there() {
+        let aim = Pt(960., 800.);
+        for i in 0..8 {
+            let (dx, dy) = direction(i).sin_cos();
+            let forward = Pt(dx, dy);
+            for movement in [Movement::Pull, Movement::Chase] {
+                let s = Settings {
+                    movement,
+                    ..Settings::default()
+                };
+                let reach = s.cursor_distance(s.size, forward);
+                let center = |tr: &Track| {
+                    cursor_center(
+                        tr.position,
+                        tr.destination(),
+                        Pt(1920., 1600.),
+                        s.size,
+                        &s,
+                        tr.approach(),
+                        &tr.left_of_pointer,
+                    )
+                };
+                for distance in [150., 600.] {
+                    let mut tr = Track::default();
+                    let sample = |point, buttons| Sample {
+                        point,
+                        buttons,
+                        ..Default::default()
+                    };
+                    tr.feed(sample(aim - forward * distance, 0), 0., s.sleep_after);
+                    tr.feed(sample(aim, 0), 0., s.sleep_after);
+                    let mut pounced = false;
+                    for n in 1..=120 {
+                        let pose = tr.advance(n as f64 / 60., &s);
+                        pounced |= pose.action == Pounce;
+                        let remaining = (tr.position - aim).norm();
+                        if remaining < reach {
+                            let expected = aim - forward * (reach + remaining);
+                            assert!(
+                                (center(&tr) - expected).norm() < 1e-6,
+                                "{movement:?} {i} {n}"
+                            );
+                        }
+                    }
+                    assert_eq!(pounced, movement == Movement::Chase && distance == 600.);
+                    let landing = aim - forward * reach;
+                    for (time, buttons) in [(2.1, 4), (2.4, 0), (4., 0), (20., 0)] {
+                        tr.feed(sample(aim + Pt(3., -4.), buttons), time, s.sleep_after);
+                        tr.advance(time, &s);
+                        assert!((center(&tr) - landing).norm() < 1e-6);
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_subpixel_trail_keeps_the_same_side_as_the_cat_catches_up() {
         let bounds = Pt(1200., 800.);
@@ -1193,7 +1284,8 @@ mod tests {
                     pointer,
                     bounds,
                     56.,
-                    Settings::MIN_GAP,
+                    &Settings::default(),
+                    Pt(0., 1.),
                     &side,
                 )
             };
@@ -1215,7 +1307,8 @@ mod tests {
                     pointer,
                     Pt(1200., 800.),
                     56.,
-                    Settings::MIN_GAP,
+                    &Settings::default(),
+                    Pt(0., 1.),
                     &was_left,
                 );
                 assert!((pos.0 - pointer.0) * side > 0., "{side} {distance} {pos:?}");
@@ -1231,7 +1324,8 @@ mod tests {
                 point,
                 Pt(300., 160.),
                 56.,
-                Settings::MIN_GAP,
+                &Settings::default(),
+                Pt(0., 1.),
                 &Cell::default(),
             );
             let mut area = image(6, 6, |c| {
@@ -1251,6 +1345,50 @@ mod tests {
     }
 
     #[test]
+    fn ears_and_paws_leave_each_cursor_style_clear_at_rest() {
+        let at = Pt(120., 120.);
+        for size in [28., 56., 112.] {
+            for cursor_style in CursorStyle::ALL {
+                let s = Settings {
+                    cursor_style,
+                    size,
+                    ..Settings::default()
+                };
+                for degrees in (0..360).step_by(15) {
+                    let yaw = f64::from(degrees).to_radians();
+                    let point = demo_point(at, yaw, size, &s);
+                    let pose = Pose::new(Idle, 0.3, yaw);
+                    let mut cat = image(48, 48, |c| {
+                        c.translate(24. - point.0, 24. - point.1);
+                        draw_cat(
+                            c,
+                            at,
+                            size,
+                            s.look(),
+                            pose,
+                            false,
+                            Some(Cursor { point, aim: point }),
+                        );
+                    });
+                    let mut marker = image(48, 48, |c| {
+                        cursor::draw(c, Pt(24., 24.), size, pose, cursor_style);
+                    });
+                    let cat = cat.data().unwrap();
+                    let marker = marker.data().unwrap();
+                    let opaque = |p: &[u8; 4]| u32::from_ne_bytes(*p) >> 24 >= 128;
+                    let overlap = cat
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .zip(marker.as_chunks::<4>().0)
+                        .any(|(a, b)| opaque(a) && opaque(b));
+                    assert!(!overlap, "{size} {degrees} {cursor_style:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn cursor_gap_keeps_the_dot_clear_at_every_edge() {
         let bounds = Pt(1920., 1080.);
         for pointer in [
@@ -1265,11 +1403,25 @@ mod tests {
         ] {
             for size in [28., 56., 112.] {
                 for gap in [Settings::MIN_GAP, 18., Settings::MAX_GAP] {
-                    let at = cursor_center(pointer, pointer, bounds, size, gap, &Cell::default());
-                    let clear = (pointer - at).norm() - 0.45 * size - DOT_RADIUS;
-                    assert!(clear + 1e-6 >= size * gap / 100.);
-                    if pointer.1 == 440. {
-                        assert!((clear - size * gap / 100.).abs() < 1e-6);
+                    for i in 0..8 {
+                        let (dx, dy) = direction(i).sin_cos();
+                        let at = cursor_center(
+                            pointer,
+                            pointer,
+                            bounds,
+                            size,
+                            &Settings {
+                                gap,
+                                ..Settings::default()
+                            },
+                            Pt(dx, dy),
+                            &Cell::default(),
+                        );
+                        let clear = (pointer - at).norm() - 0.45 * size - DOT_RADIUS;
+                        assert!(clear + 1e-6 >= size * gap / 100.);
+                        if pointer.1 == 440. {
+                            assert!((clear - size * gap / 100.).abs() < 1e-6);
+                        }
                     }
                 }
             }
