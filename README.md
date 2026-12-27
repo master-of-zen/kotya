@@ -30,6 +30,8 @@ Choose **Pause** to restore the arrow. The close button hides the window when a 
 | `kotya --toggle` | Toggle it from a desktop shortcut |
 | `kotya --status` | Print the backend, pointer mode, movement, coat, face, cursor style and current action |
 
+If Kotya loses contact with the desktop, the system pointer returns and Kotya tries to reconnect automatically. While the settings window says **Desktop offline**, choose **Retry**, reopen Kotya or run `kotya --resume` to try immediately. If you paused Kotya, choose **Resume** to turn him back on.
+
 Preview mode leaves your saved preferences unchanged. On Windows the settings file is normally `%LOCALAPPDATA%\kotya\settings.json`. On Linux it lives in `$XDG_CONFIG_HOME/kotya/settings.json`, normally `~/.config/kotya/settings.json`. To remove the Linux installation, quit and run `./install.sh --remove`. Preferences are kept.
 
 ## Play

@@ -37,6 +37,8 @@ const SERVICE: &str = "org.kotya.Cursor";
 const KWIN: &str = "org.kde.KWin";
 const SCRIPT: &str = "org.kde.kwin.Scripting";
 const ID: &str = "org.kotya.pointer";
+// Keep in sync with PointerBridge::lease in kwin/pointer.cpp.
+const LEASE: Duration = Duration::from_millis(1600);
 const VERSION: &str = env!("KOTYA_KWIN_VERSION");
 const MODULE: &[u8] = include_bytes!(concat!(
     env!("OUT_DIR"),
@@ -73,6 +75,15 @@ struct Inbox {
     events: Vec<Sample>,
     active: bool,
     received: Option<Instant>,
+}
+
+impl Inbox {
+    fn live(&self, now: Instant) -> bool {
+        self.active
+            && self
+                .received
+                .is_some_and(|at| now.duration_since(at) < LEASE)
+    }
 }
 
 struct Bridge {
@@ -183,14 +194,29 @@ impl Bridge {
         Ok(bridge)
     }
     fn status(&mut self, running: bool, hide: bool) -> Result<()> {
+        let now = Instant::now();
+        // After a long event-loop stall KWin has already returned the system
+        // pointer. Give the new heartbeat time to arrive before judging the
+        // connection, and never hide the pointer over a stale marker.
+        if running
+            && self.last.is_none_or(|(was_running, _, sent)| {
+                !was_running || now.duration_since(sent) >= LEASE
+            })
+        {
+            self.started = now;
+            let mut data = self.inbox.borrow_mut();
+            data.active = false;
+            data.events.clear();
+            data.received = None;
+        }
+        // Outbound heartbeats may still work when replies have stopped.
+        // Stop renewing cursor hiding before waiting out the full timeout.
+        let hide = hide && self.inbox.borrow().live(now);
         if let Some((r, h, t)) = self.last
             && (r, h) == (running, hide)
-            && (!running || t.elapsed() < Duration::from_millis(420))
+            && (!running || now.duration_since(t) < Duration::from_millis(420))
         {
             return Ok(());
-        }
-        if running && !self.last.is_some_and(|v| v.0) {
-            self.started = Instant::now();
         }
         self.bus.emit_signal(
             Some(KWIN),
@@ -199,7 +225,7 @@ impl Bridge {
             "Status",
             Some(&(running, hide).to_variant()),
         )?;
-        self.last = Some((running, hide, Instant::now()));
+        self.last = Some((running, hide, now));
         Ok(())
     }
     fn unload(&self) {
@@ -419,10 +445,14 @@ impl Desktop for Plasma {
                 < Duration::from_secs(3),
             "No response from Kotya’s KWin extension. The system pointer has been restored."
         );
+        if !data.live(Instant::now()) {
+            data.events.clear();
+            return Ok(false);
+        }
         for event in data.events.drain(..) {
             track.feed(event, now, s.sleep_after);
         }
-        Ok(data.active && track.ready)
+        Ok(track.ready)
     }
     fn show(&mut self, track: &Track, pose: Pose, s: &Settings) -> Result<()> {
         for (i, part) in Part::ALL.into_iter().enumerate() {
@@ -490,5 +520,25 @@ impl Desktop for Plasma {
         self.state.surfaces = [None, None];
         self.conn.flush()?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_fresh_active_replies_allow_cursor_replacement() {
+        let now = Instant::now();
+        let mut inbox = Inbox {
+            active: true,
+            ..Default::default()
+        };
+        assert!(!inbox.live(now));
+        inbox.received = Some(now);
+        assert!(inbox.live(now));
+        assert!(!inbox.live(now + LEASE));
+        inbox.active = false;
+        assert!(!inbox.live(now));
     }
 }

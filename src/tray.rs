@@ -2,12 +2,23 @@ use crate::{
     art,
     motion::{Coat, Pt, Settings},
 };
-use ksni::{Icon, MenuItem, Tray, menu::StandardItem};
-use std::sync::mpsc::Sender;
-pub type Handle = ksni::blocking::Handle<Menu>;
+use ksni::{Icon, MenuItem, Tray, blocking::TrayMethods, menu::StandardItem};
+use std::{sync::mpsc, thread};
+
+pub struct Handle {
+    pub has_icon: bool,
+    updates: mpsc::Sender<Settings>,
+}
+
+impl Handle {
+    pub fn update(&self, settings: Settings) {
+        let _ = self.updates.send(settings);
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 pub enum Command {
+    Registered(bool),
     Show,
     Toggle,
     Sound,
@@ -15,7 +26,32 @@ pub enum Command {
 }
 pub struct Menu {
     pub settings: Settings,
-    pub tx: Sender<Command>,
+    pub tx: mpsc::Sender<Command>,
+}
+
+impl Menu {
+    pub fn start(self) -> Handle {
+        // Both registration and update can wait for Plasma's tray watcher
+        // during a panel restart. Never hold up GTK or the KWin heartbeat.
+        let (updates, rx) = mpsc::channel();
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            if let Ok(icon) = self.spawn() {
+                let _ = tx.send(Command::Registered(true));
+                while let Ok(settings) = rx.recv() {
+                    let latest = rx.try_iter().last().unwrap_or(settings);
+                    if icon.update(|menu| menu.settings = latest).is_none() {
+                        break;
+                    }
+                }
+            }
+            let _ = tx.send(Command::Registered(false));
+        });
+        Handle {
+            has_icon: false,
+            updates,
+        }
+    }
 }
 
 impl Tray for Menu {

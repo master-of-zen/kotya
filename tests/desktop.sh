@@ -43,6 +43,23 @@ check_mode(){
     echo "$status"
     [[ $status == *"$1"* ]]
 }
+wait_for_mode(){
+    local status
+    for _ in {1..50}; do
+        kill -0 "$pid"
+        status=$("$KOTYA_BIN" --status)
+        if [[ $status == *"$1"* ]]; then
+            echo "$status"
+            return 0
+        fi
+        sleep .12
+    done
+    echo "Expected $1 in the original process. Last status was $status" >&2
+    return 1
+}
+kwin_script(){
+    qdbus6 org.kde.KWin /Scripting "org.kde.kwin.Scripting.$1" org.kotya.pointer
+}
 for round in 1 2; do
     movement=Pull
     face=Classic
@@ -54,9 +71,25 @@ for round in 1 2; do
     fi
     "$KOTYA_BIN" &
     pid=$!
-    sleep 1.4
-    check_mode 'Cat cursor'
+    sleep .7
+    wait_for_mode 'Cat cursor'
     check_mode "$movement · Midnight · $face"
+    if [[ $XDG_SESSION_TYPE == wayland && $round == 1 ]]; then
+        # Let the pointer lease expire and the last reply go stale. The
+        # original bridge should still work after a fresh heartbeat.
+        kill -STOP "$pid"
+        sleep 4
+        kill -CONT "$pid"
+        sleep .3
+        wait_for_mode 'Cat cursor'
+        [[ $(kwin_script isScriptLoaded) == true ]]
+        # A real disconnect needs a new bridge, even with no user input.
+        [[ $(kwin_script unloadScript) == true ]]
+        wait_for_mode 'Desktop offline'
+        wait_for_mode 'Cat cursor'
+        [[ $(kwin_script isScriptLoaded) == true ]]
+        check_mode "$movement · Midnight · $face"
+    fi
     if [[ $XDG_SESSION_TYPE == x11 ]]; then
         if [[ $movement == Chase ]]; then
             xdotool mousemove 80 820
@@ -167,12 +200,23 @@ for round in 1 2; do
         xdotool search --onlyvisible --name '^Kotya Marker$' >/dev/null
         xdotool mouseup 1
     fi
-    "$KOTYA_BIN" --pause
-    sleep .35
+    if [[ $XDG_SESSION_TYPE == x11 && $round == 1 ]]; then
+        # Stop the compositor, then pause during retry. Restoring the
+        # compositor must not turn the cat on behind the user's back.
+        kill "$server"
+        wait "$server" || true
+        wait_for_mode 'Desktop offline'
+        "$KOTYA_BIN" --pause
+        xcompmgr -n &
+        server=$!
+        sleep .8
+    else
+        "$KOTYA_BIN" --pause
+        sleep .35
+    fi
     check_mode 'Paused'
     "$KOTYA_BIN" --resume
-    sleep .45
-    check_mode 'Cat cursor'
+    wait_for_mode 'Cat cursor'
     "$KOTYA_BIN" --quit
     wait "$pid"
     if [[ $XDG_SESSION_TYPE == wayland ]]; then

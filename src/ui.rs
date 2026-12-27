@@ -32,10 +32,11 @@ pub struct Model {
     pub backend: String,
     pub can_replace: bool,
     pub fault: Option<String>,
+    pub retry: bool,
     pub current: Action,
 }
 impl Model {
-    pub fn new(settings: Settings) -> Shared {
+    pub fn new(settings: Settings, preview: bool) -> Shared {
         Rc::new(RefCell::new(Self {
             settings,
             started: Instant::now(),
@@ -52,9 +53,10 @@ impl Model {
             direction: 1,
             bones: false,
             last: 0.,
-            backend: String::from("Preview"),
+            backend: String::from(if preview { "Preview" } else { "Desktop" }),
             can_replace: true,
             fault: None,
+            retry: false,
             current: Action::Idle,
         }))
     }
@@ -202,6 +204,7 @@ fn redraw_thumbnails(widget: &gtk::Widget) {
 pub struct View {
     pub window: gtk::ApplicationWindow,
     pub pause: gtk::ToggleButton,
+    retry: gtk::Button,
     pub sound: gtk::Switch,
     pause_label: gtk::Label,
     pause_icon: gtk::Image,
@@ -228,14 +231,15 @@ impl View {
                 "media-playback-start-symbolic"
             }));
         }
-        let preview = m.backend == "Preview" && !failed;
-        self.pause.set_visible(!preview && !failed);
+        let preview = m.backend == "Preview";
+        self.pause.set_visible(!preview);
+        self.retry.set_visible(failed && enabled);
         let state = if preview {
             "Preview"
-        } else if failed {
-            "Preview only"
         } else if !enabled {
             "Paused"
+        } else if failed {
+            "Desktop offline"
         } else {
             m.backend.as_str()
         };
@@ -360,7 +364,11 @@ impl View {
         pause.set_active(!m.borrow().settings.enabled);
         {
             let m = m.clone();
-            pause.connect_toggled(move |b| m.borrow_mut().settings.enabled = !b.is_active());
+            pause.connect_toggled(move |b| {
+                let mut m = m.borrow_mut();
+                m.settings.enabled = !b.is_active();
+                m.retry = m.settings.enabled;
+            });
         }
         header.pack_end(&pause);
         window.set_titlebar(Some(&header));
@@ -391,17 +399,24 @@ impl View {
         let message = label("", "minor");
         spread(&message);
         message.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        let retry = button("Retry", "primary");
+        {
+            let m = m.clone();
+            retry.connect_clicked(move |_| m.borrow_mut().retry = true);
+        }
         let quit = button("Quit Kotya", "quiet");
         let a = app.clone();
         quit.connect_clicked(move |_| a.quit());
         footer.append(&status);
         footer.append(&message);
+        footer.append(&retry);
         footer.append(&quit);
         root.append(&footer);
         window.set_child(Some(&root));
         Self {
             window,
             pause,
+            retry,
             sound,
             pause_label,
             pause_icon,
