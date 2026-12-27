@@ -86,23 +86,19 @@ impl Tile {
                 return;
             }
             let lag = track.position - track.foot_target();
-            let (cat, aim) = match s.movement {
-                Movement::Pull => (self.local + lag, self.local),
-                Movement::Chase => (self.local, self.local - lag),
+            let cat = match s.movement {
+                Movement::Pull => self.local + lag,
+                Movement::Chase => self.local,
             };
-            let pos = art::cursor_center(
+            let mut pose = pose;
+            let (pos, cursor) = art::tracked_cat(
+                track,
                 cat,
-                cat + (track.destination() - track.position),
                 Pt(self.side.into(), self.side.into()),
                 s.size,
                 s,
-                track.approach(),
-                &track.left_of_pointer,
+                &mut pose,
             );
-            let cursor = art::Cursor {
-                point: cat + (track.input.point - track.position),
-                aim,
-            };
             art::draw_cat(c, pos, s.size, s.look(), pose, false, Some(cursor));
         })
     }

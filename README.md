@@ -31,7 +31,7 @@ Preferences live in `$XDG_CONFIG_HOME/kotya/settings.json`, normally `~/.config/
 
 Choose **Pull** or **Chase** under **Movement**. Pull keeps Kotya close on a short, springy trail. In Chase, he runs faster the farther he falls behind. After a long sprint he crouches, leaps and lands with both paws at the pointer. Move the mouse midair to dodge him and he'll turn around and chase again. If you click during the chase, he taps when he catches up.
 
-**Turn speed** controls how quickly Kotya faces a new direction while moving. Each mode remembers its own setting from 10% to 100%. Pull starts at 50% for a smooth turn. Chase starts at 100% for an instant turn.
+**Turn speed** controls how quickly Kotya faces a new direction. Each mode remembers its own setting from 10% to 100%. Pull starts at 50% and Chase at 100%. Even at full speed, Kotya turns in an arc when you move the pointer through him.
 
 **Chase speed** changes his running pace from 25% to 200% of the usual speed. It starts at 100% and only applies in Chase mode. Pounces and paw taps keep their usual timing.
 

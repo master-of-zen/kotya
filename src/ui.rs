@@ -807,7 +807,7 @@ fn make_stage(m: &Shared, lab: bool) -> gtk::DrawingArea {
         c.save().unwrap();
         stage_background(c, w, h, lab);
         let m = model.borrow();
-        let pose = if lab {
+        let mut pose = if lab {
             Pose::new(m.action, m.phase, direction(m.direction))
         } else {
             m.stage_pose
@@ -837,20 +837,10 @@ fn make_stage(m: &Shared, lab: bool) -> gtk::DrawingArea {
         let mut cursor = None;
         if !lab {
             if let Some(pt) = m.stage_pos {
-                let target = m.track.foot_target();
-                p = art::cursor_center(
-                    pt,
-                    m.track.destination(),
-                    Pt(w, h),
-                    size,
-                    &m.settings,
-                    m.track.approach(),
-                    &m.track.left_of_pointer,
-                );
-                cursor = Some(art::Cursor {
-                    point: m.track.input.point,
-                    aim: target,
-                });
+                let (at, target) =
+                    art::tracked_cat(&m.track, pt, Pt(w, h), size, &m.settings, &mut pose);
+                p = at;
+                cursor = Some(target);
             } else if pose.action.is_tap() {
                 // The demonstration buttons use the same spacing as a live click.
                 let point = art::demo_point(p, pose.yaw, size, &m.settings);

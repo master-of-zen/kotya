@@ -3,7 +3,7 @@
 pub mod cursor;
 use crate::motion::{
     Action::*, Coat, DOT_RADIUS, Face, Look, PAW_CONTACT, PAW_HOLD, Pose, Pt, Settings, TAKEOFF,
-    TOUCHDOWN, smooth,
+    TOUCHDOWN, Track, smooth,
 };
 use cairo::{Context, Format, ImageSurface, LineCap, LineJoin};
 use std::cell::Cell;
@@ -598,7 +598,8 @@ pub fn cursor_center(
             if (margin..=right).contains(&p.0) && (top..=bottom).contains(&p.1) {
                 let score = (p - preferred).norm();
                 let same_side = (p.0 < pointer.0) == was_left.get();
-                if score < best - 1. || ((score - best).abs() <= 1. && same_side) {
+                let switching = (center.0 < pointer.0) != was_left.get();
+                if score < best - 1. || ((score - best).abs() <= 1. && same_side && switching) {
                     best = score;
                     center = p;
                 }
@@ -626,6 +627,33 @@ pub fn cursor_center(
     }
     was_left.set(center.0 < pointer.0);
     center
+}
+
+/// The playground and both desktop tiles share the same tracking geometry.
+pub fn tracked_cat(
+    track: &Track,
+    anchor: Pt,
+    bounds: Pt,
+    size: f64,
+    settings: &Settings,
+    pose: &mut Pose,
+) -> (Pt, Cursor) {
+    let origin = track.position - anchor;
+    let at = cursor_center(
+        anchor,
+        track.destination() - origin,
+        bounds,
+        size,
+        settings,
+        track.approach(),
+        &track.left_of_pointer,
+    );
+    let at = track.settle(at + origin, size, settings, pose) - origin;
+    let cursor = Cursor {
+        point: track.input.point - origin,
+        aim: track.foot_target() - origin,
+    };
+    (at, cursor)
 }
 
 #[derive(Clone, Copy)]
@@ -699,7 +727,9 @@ pub fn draw_cat(
     let click = (pointer - at) * (1. / scale);
     // In profile the toes lie below the chest. Align the ground plane to
     // the marker before posing the cat, independently of clicks and gait.
-    let profile = if cursor.is_some() {
+    let profile = if cursor.is_some() && matches!(a, Idle | Sit | Run | Walk | Yarn) {
+        smooth(1. - pose.yaw.cos().abs() / 0.62)
+    } else if cursor.is_some() {
         smooth(1. - target.1.abs() / (target.norm() * 0.62).max(1.))
     } else {
         0.
@@ -769,14 +799,7 @@ pub fn draw_cat(
     } else {
         breath * 0.6
     };
-    // Aim the resting rig before a click so contact never turns the torso.
-    let yaw = if cursor.is_some() && matches!(a, Idle | Sit) {
-        target.0.atan2(target.1)
-    } else if cursor.is_some() && pouncing {
-        // Turn to put both paws on the marker during descent.
-        let turn = target.0.atan2(target.1) - pose.yaw;
-        pose.yaw + turn.sin().atan2(turn.cos()) * smooth((flight - 0.34) / 0.66)
-    } else if cursor.is_some() && a == Stretch && target.0 < 0. {
+    let yaw = if cursor.is_some() && a == Stretch && target.0 < 0. {
         // Stretch into free space instead of covering a left-edge pointer.
         pose.yaw.abs()
     } else {
@@ -1260,6 +1283,77 @@ mod tests {
                         tr.feed(sample(aim + Pt(3., -4.), buttons), time, s.sleep_after);
                         tr.advance(time, &s);
                         assert!((center(&tr) - landing).norm() < 1e-6);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn passing_through_the_cat_turns_smoothly_even_on_the_first_idle_frame() {
+        use crate::motion::{Movement, Sample};
+        for movement in [Movement::Pull, Movement::Chase] {
+            for speed in [10., 50., 100.] {
+                let s = Settings {
+                    movement,
+                    pull_turn_speed: speed,
+                    chase_turn_speed: speed,
+                    ..Default::default()
+                };
+                for hz in [30, 60, 120] {
+                    for distance in [48., 64., 120.] {
+                        let mut track = Track::default();
+                        let mut prev = None;
+                        for frame in 0..=hz * 2 {
+                            let now = f64::from(frame) / f64::from(hz);
+                            let point = Pt(600., if frame == 0 { 440. } else { 440. - distance });
+                            track.feed(
+                                Sample {
+                                    point,
+                                    ..Default::default()
+                                },
+                                now,
+                                s.sleep_after,
+                            );
+                            let mut pose = track.advance(now, &s);
+                            // Reposition the desktop tile on every frame.
+                            let origin = track.position - Pt(110., 110.);
+                            let (local, cursor) = tracked_cat(
+                                &track,
+                                Pt(110., 110.),
+                                Pt(220., 220.),
+                                s.size,
+                                &s,
+                                &mut pose,
+                            );
+                            let center = local + origin;
+                            assert!((cursor.point + origin - point).norm() < 1e-6);
+                            if let Some((at, yaw)) = prev {
+                                let change: f64 = pose.yaw - yaw;
+                                let rate = change.sin().atan2(change.cos()).abs() * f64::from(hz);
+                                assert!(
+                                    rate < if speed == 10. { 5. } else { 16. },
+                                    "{movement:?} {frame} {rate}"
+                                );
+                                if distance == 48. {
+                                    assert!((center - at).norm() * f64::from(hz) < 1250.);
+                                }
+                            }
+                            if frame == hz * 2 {
+                                let aim = point - center;
+                                assert!(
+                                    (aim.norm() - s.cursor_distance(s.size, track.approach()))
+                                        .abs()
+                                        < 1e-4
+                                );
+                                assert!(
+                                    (aim * (1. / aim.norm()) - Pt(pose.yaw.sin(), pose.yaw.cos()))
+                                        .norm()
+                                        < 1e-6
+                                );
+                            }
+                            prev = Some((center, pose.yaw));
+                        }
                     }
                 }
             }

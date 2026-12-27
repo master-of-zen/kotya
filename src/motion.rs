@@ -274,11 +274,14 @@ impl Settings {
     pub const MIN_CURSOR_SIZE: f64 = 50.;
     pub const MAX_CURSOR_SIZE: f64 = 200.;
 
-    fn turn_fraction(&self, dt: f64) -> f64 {
-        let speed = match self.movement {
+    fn turn_speed(&self) -> f64 {
+        match self.movement {
             Movement::Pull => self.pull_turn_speed,
             Movement::Chase => self.chase_turn_speed,
-        };
+        }
+    }
+    fn turn_fraction(&self, dt: f64) -> f64 {
+        let speed = self.turn_speed();
         if speed >= Self::MAX_TURN_SPEED {
             return 1.;
         }
@@ -448,6 +451,14 @@ impl Shake {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Stance {
+    time: f64,
+    center: Pt,
+    lead: Pt,
+    yaw: f64,
+}
+
 #[derive(Default)]
 pub struct Track {
     pub input: Sample,
@@ -460,6 +471,7 @@ pub struct Track {
     follow_until: f64,
     // The desktop and playground each remember the side of the last rendered frame.
     pub left_of_pointer: std::cell::Cell<bool>,
+    stance: std::cell::Cell<Option<Stance>>,
     pub ready: bool,
     last_frame: f64,
     last_action: f64,
@@ -479,6 +491,54 @@ pub struct Track {
     pub sound: Option<Action>,
 }
 impl Track {
+    /// Apply the turn limit after screen edges and pointer clearance have
+    /// been resolved. Keep the last rendered stance in desktop coordinates
+    /// so moving an overlay window cannot change the apparent turn rate.
+    pub fn settle(&self, mut center: Pt, size: f64, settings: &Settings, pose: &mut Pose) -> Pt {
+        use Action::*;
+        let previous = self.stance.get();
+        let body = pose.body().0;
+        let dt = previous.map_or(0., |prev| (self.last_frame - prev.time).clamp(0., 1. / 30.));
+        if let Some(prev) = previous {
+            // Avoid a sideways jump when the pointer passes through the
+            // middle of the cat. Never slow down a sprint or a leap.
+            let travel = (self.position - prev.lead).norm();
+            let step = travel.max(size * 9. * dt);
+            let delta = center - prev.center;
+            if step == 0. {
+                center = prev.center;
+            } else if delta.norm() > step {
+                center = prev.center + delta.limit(step);
+            }
+        }
+        let aim = self.foot_target() - center;
+        if matches!(body, Idle | Sit) {
+            pose.yaw = aim.0.atan2(aim.1);
+        } else if body == Pounce {
+            // Aim both paws during descent, before limiting the final turn.
+            let flight = (pose.phase - TAKEOFF) / (TOUCHDOWN - TAKEOFF);
+            let turn = aim.0.atan2(aim.1) - pose.yaw;
+            pose.yaw += turn.sin().atan2(turn.cos()) * smooth((flight - 0.34) / 0.66);
+        }
+        if let Some(prev) = previous
+            && matches!(body, Idle | Sit | Walk | Run | Yarn | Pounce)
+        {
+            let angle = pose.yaw - prev.yaw;
+            let turn = angle.sin().atan2(angle.cos());
+            // Leave enough time for the paws to line up before touchdown.
+            let rate = 3. + 0.12 * settings.turn_speed();
+            let limit = dt * if body == Pounce { rate.max(12.) } else { rate };
+            pose.yaw = prev.yaw + turn.clamp(-limit, limit);
+        }
+        self.stance.set(Some(Stance {
+            time: self.last_frame,
+            center,
+            lead: self.position,
+            yaw: pose.yaw,
+        }));
+        center
+    }
+
     /// Follow the path actually travelled, even when the pointer dodges a
     /// leap. Leave the offset alone while resting or tapping.
     pub fn approach(&self) -> Pt {
