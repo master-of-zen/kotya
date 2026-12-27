@@ -1,13 +1,20 @@
 [package]
 name = "kotya"
-version = "0.0.15"
+version = "0.0.16"
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "An animated cat cursor for Linux and Windows"
+default-run = "kotya"
+
+[[bin]]
+name = "kotya-launcher"
+path = "packaging/launcher.rs"
+required-features = ["windows-bundle"]
 
 [features]
 default = ["plasma"]
 plasma = ["dep:sctk", "dep:wayland-client"]
+windows-bundle = ["dep:flate2", "dep:sha2", "dep:tempfile"]
 
 [dependencies]
 anyhow = "1"
@@ -15,6 +22,9 @@ gtk = { package = "gtk4", version = "0.10", features = ["v4_10","gio_v2_80"] }
 cairo-rs = { version = "0.21", features = ["png"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+flate2 = { version = "1", optional = true }
+sha2 = { version = "0.11", optional = true }
+tempfile = { version = "3", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ksni = { version = "0.3.5", features = ["blocking"] }

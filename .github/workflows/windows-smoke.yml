@@ -4,11 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       asset:
-        description: GitHub release asset ID for the Windows ZIP
+        description: GitHub release asset ID for the Windows EXE
         required: true
         type: string
       sha256:
-        description: SHA-256 of the locally verified ZIP
+        description: SHA-256 of the locally verified EXE
         required: true
         type: string
 
@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Download and verify the release archive
+      - name: Download and verify the release executable
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -33,14 +33,13 @@ jobs:
           if ($env:ASSET_ID -notmatch '^[0-9]+$') { throw 'Invalid asset ID' }
           $uri = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/releases/assets/$env:ASSET_ID"
           $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' }
-          Invoke-WebRequest -Uri $uri -Headers $headers -OutFile kotya.zip
-          if ((Get-FileHash kotya.zip -Algorithm SHA256).Hash -ne $env:EXPECTED_HASH) {
+          $folder = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'Kotya test Котя')
+          $exe = Join-Path $folder.FullName 'kotya.exe'
+          Invoke-WebRequest -Uri $uri -Headers $headers -OutFile $exe
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $env:EXPECTED_HASH) {
             throw 'Release checksum mismatch'
           }
-      - name: Run the extracted app and check both instances
+          "KOTYA_EXE=$exe" >> $env:GITHUB_ENV
+      - name: Test first launch, relaunch and preview
         shell: pwsh
-        run: |
-          Expand-Archive kotya.zip -DestinationPath 'Portable app'
-          $files = @(Get-ChildItem 'Portable app/*/kotya.exe')
-          if ($files.Count -ne 1) { throw 'Expected a single kotya.exe' }
-          ./tests/windows.ps1 -Exe $files[0].FullName
+        run: .\tests\windows.ps1 -Exe $env:KOTYA_EXE

@@ -3,15 +3,18 @@
 
 Run prepare DEPS, then build with PKG_CONFIG_ALLOW_CROSS=1, PKG_CONFIG_PATH=''
 and PKG_CONFIG_LIBDIR=DEPS/mingw64/lib/pkgconfig:DEPS/mingw64/share/pkgconfig
-using an absolute DEPS path. Run bundle DEPS DIST with kotya.exe in DIST.
+using an absolute DEPS path. Run bundle DEPS DIST with kotya.exe in DIST,
+then pack DIST OUTPUT to generate the two launcher resources.
 Requires Python 3.9+, curl, bsdtar, GNU objdump and glib-compile-schemas.
 """
 import argparse
 import hashlib
+import json
 import os
 import re
 import shutil
 import subprocess
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -124,6 +127,25 @@ def bundle(deps, dist):
     print(f"Staged {len(libraries)} GTK runtime DLLs in {dist}")
 
 
+def pack(dist, output):
+    """Store files consecutively in one zlib stream, indexed by the embedded manifest."""
+    manifest = []
+    encoder = zlib.compressobj(level=9)
+    with (output / "runtime.zlib").open("wb") as stream:
+        for path in sorted(dist.rglob("*")):
+            if path.is_file():
+                data = path.read_bytes()
+                manifest.append({
+                    "path": path.relative_to(dist).as_posix(),
+                    "size": len(data),
+                    "sha256": list(hashlib.sha256(data).digest()),
+                })
+                stream.write(encoder.compress(data))
+        stream.write(encoder.flush())
+    (output / "manifest.json").write_text(json.dumps(manifest, separators=(",", ":")))
+    print(f"Packed {len(manifest)} files for the Windows launcher")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest="mode", required=True)
@@ -131,8 +153,18 @@ if __name__ == "__main__":
     stage = modes.add_parser("bundle")
     stage.add_argument("deps", type=Path)
     stage.add_argument("dist", type=Path)
+    packer = modes.add_parser("pack")
+    packer.add_argument("dist", type=Path)
+    packer.add_argument("output", type=Path)
+    check = modes.add_parser("check-launcher")
+    check.add_argument("deps", type=Path)
+    check.add_argument("executable", type=Path)
     args = parser.parse_args()
     if args.mode == "prepare":
         prepare(args.deps.resolve())
-    else:
+    elif args.mode == "bundle":
         bundle(args.deps.resolve(), args.dist.resolve())
+    elif args.mode == "pack":
+        pack(args.dist.resolve(), args.output.resolve())
+    elif dlls(args.deps.resolve() / "mingw64", [args.executable.resolve()]):
+        raise SystemExit("The launcher must depend only on Windows system DLLs")

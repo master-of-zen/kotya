@@ -8,10 +8,10 @@ A desktop cat for Linux and Windows, built in Rust. Choose a cursor or keep your
 
 Download a package from [GitHub Releases](https://github.com/master-of-zen/kotya/releases/latest).
 
-- **Windows x64** — Extract the entire ZIP, then double-click `kotya.exe`. Keep the DLLs and folders beside it. You can move the whole folder or make a shortcut. The build is unsigned.
+- **Windows x64** — Download the file ending in `-windows-x86_64.exe` and double-click it. That one file includes everything Kotya needs. You can move or rename it, or make a shortcut to it. The build is unsigned.
 - **Linux x86-64** — Extract the tarball and run `./kotya`. For an application menu entry, run `./install.sh`. It installs for your account and leaves autostart unchanged.
 
-For the playground alone, use `kotya.exe --preview` on Windows or `./kotya --preview` on Linux.
+For the playground alone, use `./kotya --preview` on Linux. On Windows you can rename the download to `kotya.exe` and run `.\kotya.exe --preview` in PowerShell.
 
 To run from a Linux source checkout with the development packages installed, use the following commands.
 
@@ -30,7 +30,7 @@ Choose **Pause** to restore the arrow. The close button hides the window when a 
 | `kotya --toggle` | Toggle it from a desktop shortcut |
 | `kotya --status` | Print the backend, pointer mode, movement, coat, face, cursor style and current action |
 
-Preview mode leaves your saved preferences unchanged. On Windows the settings file is normally `%LOCALAPPDATA%\kotya\settings.json`. On Linux it lives in `$XDG_CONFIG_HOME/kotya/settings.json`, normally `~/.config/kotya/settings.json`. To remove Kotya, quit and delete the portable Windows folder or run `./install.sh --remove` on Linux. Preferences are kept.
+Preview mode leaves your saved preferences unchanged. On Windows the settings file is normally `%LOCALAPPDATA%\kotya\settings.json`. On Linux it lives in `$XDG_CONFIG_HOME/kotya/settings.json`, normally `~/.config/kotya/settings.json`. To remove the Linux installation, quit and run `./install.sh --remove`. Preferences are kept.
 
 ## Play
 
@@ -78,7 +78,9 @@ Simple keeps the face bare except for the eyes. The other presets also vary his 
 
 ## Windows support
 
-The portable build targets 64-bit Windows 10 and Windows 11. It includes GTK 4 and the runtime libraries. No separate GTK installation is needed.
+The single executable targets 64-bit Windows 10 and Windows 11. On first launch it unpacks the app and GTK libraries into `%LOCALAPPDATA%\kotya\runtime` (about 60 MB per build). It works offline without administrator rights and leaves the download folder untouched. Later launches reuse that copy and repair missing or damaged files automatically.
+
+If you're upgrading from the ZIP, quit the old cat first, then open the new EXE. Your preferences carry over. To remove Kotya on Windows, quit, delete the downloaded EXE and remove `%LOCALAPPDATA%\kotya\runtime`. Keep `settings.json` if you want your preferences for a future install.
 
 Kotya uses click-through windows and listens for mouse buttons and scrolling while the desktop cat is active. When **Replace pointer** is on, Kotya uses [Windows cursor visibility controls](https://learn.microsoft.com/en-us/windows/win32/api/magnification/nf-magnification-magshowsystemcursor). If Windows cannot hide the pointer, Kotya follows it in companion mode. You can still try all six cursor styles in the playground. Pause or quit to restore the normal pointer.
 
@@ -114,16 +116,18 @@ For the optional desktop tests, build the default release first. Both tests crea
 ./tests/desktop.sh plasma
 ```
 
-## Build the portable Windows ZIP from Linux
+## Build the single Windows executable from Linux
 
-Use Rust with the GNU Windows target, MinGW-w64 GCC and windres, pkg-config, Python 3.9+, curl, bsdtar, GNU objdump, glib-compile-schemas and zip. The packaging script downloads the MSYS2 packages listed in `tools/windows-gtk.lock`, verifies their hashes, checks the DLL dependencies and includes the licenses and source locations.
+Use Rust with the GNU Windows target, MinGW-w64 GCC and windres, pkg-config, Python 3.9+, curl, bsdtar, GNU objdump and glib-compile-schemas. The packaging script downloads the MSYS2 packages listed in `tools/windows-gtk.lock`, verifies their hashes, checks the DLL dependencies and includes the licenses and source locations.
 
 ```sh
 rustup target add x86_64-pc-windows-gnu
 ./tools/package-windows.sh
 ```
 
-The archive appears in `out/`. On a disposable Windows desktop, run `pwsh -File tests/windows.ps1 -Exe .\path\to\kotya.exe` to check start, pause, resume, preview and quit. The manual **Test portable Windows release** workflow runs the same checks on a GitHub release asset after verifying its SHA-256.
+The distributable EXE appears in `out/`. The script builds the GTK app first, then embeds it with its libraries and resources in a Rust launcher that depends only on Windows system DLLs.
+
+Run `cargo test --locked --no-default-features --features windows-bundle --bin kotya-launcher` to test the cache. On a fresh Windows desktop, put the EXE in an empty folder and run `pwsh -File tests/windows.ps1 -Exe .\path\to\kotya.exe` to check first launch, relaunch, pause, resume, preview and quit. The manual **Test portable Windows release** workflow runs the same checks on a GitHub release asset after verifying its SHA-256.
 
 ## Credits
 

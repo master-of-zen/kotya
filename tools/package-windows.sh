@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the portable Windows x64 package from a Linux checkout.
+# Build a single Windows x64 executable from a Linux checkout.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 target=x86_64-pc-windows-gnu
@@ -11,7 +11,8 @@ python3 tools/windows-gtk.py prepare "$deps"
 export PKG_CONFIG_ALLOW_CROSS=1 PKG_CONFIG_PATH=''
 export PKG_CONFIG_LIBDIR="$deps/mingw64/lib/pkgconfig:$deps/mingw64/share/pkgconfig"
 unset PKG_CONFIG_SYSROOT_DIR
-cargo build --target "$target" --locked --release --no-default-features
+build=(cargo build --target "$target" --locked --release --no-default-features)
+"${build[@]}" --bin kotya
 
 mkdir -p out
 stage=$(mktemp -d "$PWD/out/windows.XXXXXXXX")
@@ -22,6 +23,10 @@ install -m755 "$CARGO_TARGET_DIR/$target/release/kotya.exe" "$dir/"
 install -m644 LICENSE README.md "$dir/"
 install -m644 docs/*.png "$dir/docs/"
 python3 tools/windows-gtk.py bundle "$deps" "$dir"
-(cd "$stage" && zip -qXr "$name.zip" "$name")
-mv "$stage/$name.zip" out/
-printf 'Built out/%s.zip\n' "$name"
+python3 tools/windows-gtk.py pack "$dir" "$stage"
+KOTYA_BUNDLE="$stage" "${build[@]}" --features windows-bundle --bin kotya-launcher
+launcher="$CARGO_TARGET_DIR/$target/release/kotya-launcher.exe"
+python3 tools/windows-gtk.py check-launcher "$deps" "$launcher"
+install -m755 "$launcher" "$stage/$name.exe"
+mv "$stage/$name.exe" out/
+printf 'Built out/%s.exe\n' "$name"
