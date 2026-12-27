@@ -142,6 +142,31 @@ for round in 1 2; do
             grep -q '"cursor_size": 200.0' "$config"
         fi
     fi
+    # While in the playground, pressing a second button must not lose
+    # the first release. Dragging outside must restore desktop tracking.
+    if [[ $XDG_SESSION_TYPE == x11 && $movement == Pull ]]; then
+        win=$(xdotool search --onlyvisible --name '^Kotya$' | head -n1)
+        xdotool mousemove --window "$win" 205 208
+        sleep .2
+        check_mode 'Playground'
+        xdotool mousedown 1 mousedown 3
+        sleep .15
+        check_mode 'Both paws'
+        xdotool mouseup 3
+        sleep .15
+        check_mode 'Left paw'
+        xdotool mouseup 1
+        sleep .45
+        check_mode 'Idle'
+        xdotool mousedown 1 mousemove --window "$win" 285 208
+        sleep .2
+        check_mode 'Drag yarn'
+        xdotool mousemove 1000 720
+        sleep .2
+        check_mode 'Cat cursor'
+        xdotool search --onlyvisible --name '^Kotya Marker$' >/dev/null
+        xdotool mouseup 1
+    fi
     "$KOTYA_BIN" --pause
     sleep .35
     check_mode 'Paused'

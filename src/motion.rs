@@ -472,7 +472,9 @@ pub struct Track {
     shake: Shake,
     pursuit: Pursuit,
     reaction: Option<(Action, f64)>,
-    tap_landed: bool,
+    // A scroll or meow can temporarily occupy the animation slot while
+    // Kotya is running. Keep the requested tap until its first contact.
+    pending_tap: Option<Action>,
     reverse: bool,
     pub sound: Option<Action>,
 }
@@ -532,9 +534,7 @@ impl Track {
         let distance = delta.norm();
         let can_pounce = !self.dragging
             && !self.input.busy
-            && self
-                .reaction
-                .is_none_or(|(a, _)| a.is_tap() && !self.tap_landed);
+            && (self.reaction.is_none() || self.pending_tap.is_some());
         if !can_pounce {
             self.pursuit = Pursuit::Running;
         } else if matches!(self.pursuit, Pursuit::Running) && long_chase(distance, size) {
@@ -594,9 +594,10 @@ impl Track {
 
     pub fn play(&mut self, action: Action, now: f64) {
         self.reaction = Some((action, now));
-        self.tap_landed = false;
         self.last_action = now;
-        if !action.is_tap() {
+        if action.is_tap() {
+            self.pending_tap = Some(action);
+        } else {
             self.still_since = now;
         }
         self.reverse = false;
@@ -663,16 +664,19 @@ impl Track {
             if pressed != 0 {
                 self.down = input.point;
                 self.play(action, now);
-            } else if action != Action::Both && matches!(self.reaction, Some((Action::Both, _))) {
+            } else if self.pending_tap.is_none()
+                && action != Action::Both
+                && matches!(self.reaction, Some((Action::Both, _)))
+            {
                 // Rest the remaining paw without playing another click.
                 self.reaction = Some((action, now - PAW_HOLD * action.duration()));
-                self.tap_landed = true;
             }
         }
         if input.buttons & 1 == 0 {
             self.dragging = false;
         } else if (self.down - input.point).norm() > 7. {
             self.dragging = true;
+            self.pending_tap = None;
             if matches!(self.reaction, Some((Action::Left, _))) {
                 self.reaction = None;
             }
@@ -770,11 +774,27 @@ impl Track {
         if self.dragging {
             return Pose::new(Yarn, self.stride, facing);
         }
+        if let Some(tap) = self.pending_tap
+            && (!chasing || self.position == self.target)
+        {
+            // A released chord still gets both paws. If one button is
+            // still held at arrival, put only its matching paw down.
+            let action = if tap == Both && self.input.buttons != 0 {
+                Action::tap_for_buttons(self.input.buttons)
+            } else {
+                tap
+            };
+            let start = match self.reaction {
+                Some((a, t)) if a.is_tap() => t,
+                _ => now,
+            };
+            self.reaction = Some((action, start));
+        }
         if let Some((action, t)) = self.reaction {
             if chasing && action.is_tap() && self.position != self.target {
                 // Carry pending clicks to the destination, but never replay
                 // a tap that already landed before the pointer moved.
-                if !self.tap_landed {
+                if self.pending_tap.is_some() {
                     self.reaction = Some((action, now));
                 } else if self.input.buttons == 0 {
                     self.reaction = None;
@@ -785,9 +805,11 @@ impl Track {
             if self.input.buttons != 0 && action.is_tap() {
                 phase = phase.min(PAW_HOLD);
             }
+            if action.is_tap() && phase >= PAW_CONTACT {
+                self.pending_tap = None;
+            }
             if phase < 1. {
                 if action.is_tap() {
-                    self.tap_landed = phase >= PAW_CONTACT;
                     return rest.tap(action, phase);
                 }
                 let mut pose = Pose::new(
@@ -1354,6 +1376,95 @@ mod tests {
                 assert!((count(action) as f64 - action.duration() * 100.).abs() <= 1.);
             }
             assert_eq!(tr.position, tr.input.point);
+        }
+    }
+
+    #[test]
+    fn a_chase_tap_survives_a_scroll_or_volume_event_before_contact() {
+        let s = Settings {
+            movement: Movement::Chase,
+            ..Default::default()
+        };
+        for (button, tap) in CLICKS {
+            for event in [Action::Roll, Action::Meow] {
+                for interrupt in [5, 46] {
+                    // During the run and during flight.
+                    let mut tr = stationary();
+                    tr.feed(sample(600., button), 0., s.sleep_after);
+                    tr.feed(sample(600., 0), 0.001, s.sleep_after);
+                    let mut actions = vec![];
+                    for i in 1..=160 {
+                        let now = i as f64 / 100.;
+                        if i == interrupt {
+                            if event == Action::Roll {
+                                tr.feed(
+                                    Sample {
+                                        wheel: 1,
+                                        ..sample(600., 0)
+                                    },
+                                    now,
+                                    s.sleep_after,
+                                );
+                            } else {
+                                tr.play(event, now);
+                            }
+                        }
+                        let pose = tr.advance(now, &s);
+                        if pose.action.is_tap() {
+                            assert_eq!(tr.position, tr.input.point);
+                        }
+                        if actions.last() != Some(&pose.action) {
+                            actions.push(pose.action);
+                        }
+                    }
+                    let tail = [Action::Pounce, tap, Action::Idle];
+                    assert!(
+                        actions.ends_with(&tail),
+                        "{event:?} at {interrupt}, got {actions:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn releasing_a_chord_before_arrival_does_not_cancel_contact() {
+        let s = Settings {
+            movement: Movement::Chase,
+            ..Default::default()
+        };
+        for (remaining, expected) in [(0, Action::Both), (1, Action::Left), (2, Action::Right)] {
+            let mut tr = stationary();
+            for (i, buttons) in [1, 3, remaining.max(1), remaining].into_iter().enumerate() {
+                tr.feed(sample(600., buttons), i as f64 / 100., s.sleep_after);
+            }
+            let mut saw_contact = false;
+            for i in 4..=140 {
+                let pose = tr.advance(i as f64 / 100., &s);
+                if pose.action.is_tap() && pose.phase >= PAW_CONTACT {
+                    assert_eq!(pose.action, expected);
+                    assert_eq!(tr.position, tr.input.point);
+                    saw_contact = true;
+                }
+            }
+            assert!(saw_contact);
+        }
+    }
+
+    #[test]
+    fn dragging_cancels_a_left_tap_interrupted_by_a_meow() {
+        let s = Settings {
+            movement: Movement::Chase,
+            ..Default::default()
+        };
+        let mut tr = stationary();
+        tr.feed(sample(300., 1), 0.01, s.sleep_after);
+        tr.play(Action::Meow, 0.02);
+        tr.feed(sample(330., 1), 0.03, s.sleep_after);
+        assert_eq!(tr.advance(0.04, &s).action, Action::Yarn);
+        tr.feed(sample(330., 0), 0.05, s.sleep_after);
+        for i in 6..=160 {
+            assert!(!tr.advance(i as f64 / 100., &s).action.is_tap());
         }
     }
 

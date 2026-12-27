@@ -7,10 +7,20 @@ fn path() -> PathBuf {
 }
 impl Settings {
     pub fn load() -> Self {
-        let mut s: Self = fs::read(path())
-            .ok()
-            .and_then(|d| serde_json::from_slice(&d).ok())
-            .unwrap_or_default();
+        fs::read(path()).map_or_else(|_| Self::default(), |data| Self::decode(&data))
+    }
+    fn decode(data: &[u8]) -> Self {
+        // An obsolete preset or a mistyped slider must not reset other
+        // preferences, especially Pause and Replace pointer.
+        let mut s: Self = serde_json::from_slice(data).unwrap_or_else(|_| {
+            let Ok(serde_json::Value::Object(mut fields)) = serde_json::from_slice(data) else {
+                return Self::default();
+            };
+            fields.retain(|key, value| {
+                serde_json::from_value::<Self>(serde_json::json!({(key): value})).is_ok()
+            });
+            serde_json::from_value(serde_json::Value::Object(fields)).unwrap_or_default()
+        });
         s.size = s.size.clamp(28., 112.);
         s.cursor_size = s
             .cursor_size
@@ -37,4 +47,26 @@ impl Settings {
         fs::rename(tmp, file)?;
         Ok(())
     }
+}
+
+#[test]
+fn recover_valid_preferences_individually_and_clamp_sizes() {
+    let s = Settings::decode(
+        br#"{
+        "face": "Unknown", "gap": false, "enabled": false, "replace": false,
+        "size": 68, "cursor_size": 300, "future_option": true
+    }"#,
+    );
+    assert_eq!(
+        s,
+        Settings {
+            enabled: false,
+            replace: false,
+            size: 68.,
+            cursor_size: 200.,
+            ..Default::default()
+        }
+    );
+    assert_eq!(Settings::decode(br#"{"cursor_size": 0}"#).cursor_size, 50.);
+    assert_eq!(Settings::decode(b"{broken"), Settings::default());
 }

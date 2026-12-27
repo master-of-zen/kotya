@@ -79,7 +79,9 @@ impl Model {
         } else {
             mask
         };
-        if mask == 0 && self.track.input.buttons & 1 != 0 && self.stage_pose.action == Action::Yarn
+        if buttons & 1 == 0
+            && self.track.input.buttons & 1 != 0
+            && self.stage_pose.action == Action::Yarn
         {
             self.yarn_pos = Some(point);
         }
@@ -899,26 +901,34 @@ fn make_stage(m: &Shared, lab: bool) -> gtk::DrawingArea {
         });
         let motion = gtk::EventControllerMotion::new();
         let model = m.clone();
-        motion.connect_enter(move |controller, x, y| {
-            if let Some(stage) = controller.widget() {
-                stage.set_cursor_from_name(Some(if model.borrow().settings.replace {
+        let follow = move |controller: &gtk::EventControllerMotion, x: f64, y: f64| {
+            let Some(stage) = controller.widget() else {
+                return;
+            };
+            let mut m = model.borrow_mut();
+            // GTK keeps delivering motion to the grabbed widget during a
+            // drag, even after the pointer has left the playground.
+            let inside = stage.contains(x, y);
+            if m.in_stage != inside {
+                stage.set_cursor_from_name(Some(if inside && m.settings.replace {
                     "none"
                 } else {
                     "default"
                 }));
-            }
-            let mut m = model.borrow_mut();
-            m.track = Track::default();
-            m.stage_input(Pt(x, y), 0, 0);
-        });
-        let model = m.clone();
-        motion.connect_motion(move |_, x, y| {
-            let mut m = model.borrow_mut();
-            if !m.in_stage {
                 m.track = Track::default();
+                m.in_stage = inside;
             }
-            m.stage_input(Pt(x, y), -1, 0);
-        });
+            if inside {
+                let state = controller.current_event_state();
+                let held = |mask| i32::from(state.contains(mask));
+                let buttons = held(gdk::ModifierType::BUTTON1_MASK)
+                    | held(gdk::ModifierType::BUTTON3_MASK) << 1
+                    | held(gdk::ModifierType::BUTTON2_MASK) << 2;
+                m.stage_input(Pt(x, y), buttons, 0);
+            }
+        };
+        motion.connect_enter(follow.clone());
+        motion.connect_motion(follow);
         let model = m.clone();
         motion.connect_leave(move |_| {
             let mut m = model.borrow_mut();
@@ -926,30 +936,39 @@ fn make_stage(m: &Shared, lab: bool) -> gtk::DrawingArea {
             m.track = Track::default();
         });
         stage.add_controller(motion);
-        let click = gtk::GestureClick::new();
-        click.set_button(0);
+        // GestureClick stops tracking the first button when a second is
+        // pressed. Track each press and release so a chord cannot stick.
+        let buttons = gtk::EventControllerLegacy::new();
         let model = m.clone();
-        click.connect_pressed(move |g, _, x, y| {
-            let mask = match g.current_button() {
-                1 => 1,
-                2 => 4,
-                3 => 2,
-                _ => 0,
-            };
-            model.borrow_mut().stage_input(Pt(x, y), mask, 0);
-        });
-        let model = m.clone();
-        click.connect_released(move |_, _, x, y| {
-            let mut m = model.borrow_mut();
-            if m.in_stage {
-                m.stage_input(Pt(x, y), 0, 0);
+        buttons.connect_event(move |_, event| {
+            if let Some(button) = event.downcast_ref::<gdk::ButtonEvent>() {
+                let bit = match button.button() {
+                    1 => 1,
+                    2 => 4,
+                    3 => 2,
+                    _ => return glib::Propagation::Proceed,
+                };
+                let mut m = model.borrow_mut();
+                if m.in_stage {
+                    let input = m.track.input;
+                    let held = if event.event_type() == gdk::EventType::ButtonPress {
+                        input.buttons | bit
+                    } else {
+                        input.buttons & !bit
+                    };
+                    m.stage_input(input.point, held, 0);
+                }
             }
+            glib::Propagation::Proceed
         });
-        stage.add_controller(click);
+        stage.add_controller(buttons);
         let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES);
         let model = m.clone();
         wheel.connect_scroll(move |_, dx, dy| {
             let mut m = model.borrow_mut();
+            if !m.in_stage {
+                return glib::Propagation::Proceed;
+            }
             let point = m.track.input.point;
             m.stage_input(point, -1, if dx + dy > 0. { 1 } else { -1 });
             glib::Propagation::Stop
