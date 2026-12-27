@@ -4,6 +4,7 @@ use crate::{
 };
 use ksni::{Icon, MenuItem, Tray, menu::StandardItem};
 use std::sync::mpsc::Sender;
+pub type Handle = ksni::blocking::Handle<Menu>;
 
 #[derive(Debug, Clone, Copy)]
 pub enum Command {

@@ -1,14 +1,19 @@
 # Kotya
 
-A Linux cursor cat built in Rust. Choose a cursor or keep your system pointer and let the cat follow it. Sound starts muted.
+A desktop cat for Linux and Windows, built in Rust. Choose a cursor or keep your system pointer and let the cat follow it. Sound starts muted.
 
 ![Kotya playground and coat picker](docs/playground.png)
 
 ## Try it
 
-In the extracted package, run `./kotya --preview` to try the playground without desktop integration. Run `./kotya` for the desktop cat. For an application menu entry, run `./install.sh`. It installs for your account and leaves autostart unchanged.
+Download a package from [GitHub Releases](https://github.com/master-of-zen/kotya/releases/latest).
 
-From a source checkout with the development packages installed, use the following commands.
+- **Windows x64** — Extract the entire ZIP, then double-click `kotya.exe`. Keep the DLLs and folders beside it. You can move the whole folder or make a shortcut. The build is unsigned.
+- **Linux x86-64** — Extract the tarball and run `./kotya`. For an application menu entry, run `./install.sh`. It installs for your account and leaves autostart unchanged.
+
+For the playground alone, use `kotya.exe --preview` on Windows or `./kotya --preview` on Linux.
+
+To run from a Linux source checkout with the development packages installed, use the following commands.
 
 ```sh
 cargo build --release --locked
@@ -25,7 +30,7 @@ Choose **Pause** to restore the arrow. The close button hides the window when a 
 | `kotya --toggle` | Toggle it from a desktop shortcut |
 | `kotya --status` | Print the backend, pointer mode, movement, coat, face, cursor style and current action |
 
-Preferences live in `$XDG_CONFIG_HOME/kotya/settings.json`, normally `~/.config/kotya/settings.json`. Preview mode leaves them unchanged. To remove a local installation, quit and run the same installer with `--remove`. Preferences are kept.
+Preview mode leaves your saved preferences unchanged. On Windows the settings file is normally `%LOCALAPPDATA%\kotya\settings.json`. On Linux it lives in `$XDG_CONFIG_HOME/kotya/settings.json`, normally `~/.config/kotya/settings.json`. To remove Kotya, quit and delete the portable Windows folder or run `./install.sh --remove` on Linux. Preferences are kept.
 
 ## Play
 
@@ -71,6 +76,14 @@ Simple keeps the face bare except for the eyes. The other presets also vary his 
 
 ![All seven faces on each coat](docs/faces.png)
 
+## Windows support
+
+The portable build targets 64-bit Windows 10 and Windows 11. It includes GTK 4 and the runtime libraries. No separate GTK installation is needed.
+
+Kotya uses click-through windows and listens for mouse buttons and scrolling while the desktop cat is active. When **Replace pointer** is on, Kotya uses [Windows cursor visibility controls](https://learn.microsoft.com/en-us/windows/win32/api/magnification/nf-magnification-magshowsystemcursor). If Windows cannot hide the pointer, Kotya follows it in companion mode. You can still try all six cursor styles in the playground. Pause or quit to restore the normal pointer.
+
+The notification area icon opens settings. Right-click it to pause, change sound or quit. Kotya checks the default audio output for volume and mute changes. It never records audio or adjusts system volume.
+
 ## Linux support
 
 - **Plasma Wayland** uses a temporary KWin script with a small native Qt adapter. Kotya checks the running KWin version against the build version before loading it. Rebuild against the installed development files after a KWin upgrade. Sign back into Plasma first if the session is still on the previous version. The included build was tested with KWin 6.8.4.
@@ -80,7 +93,7 @@ Simple keeps the face bare except for the eyes. The other presets also vary his 
 
 The overlay has an empty input region. Applications receive the actual clicks and drags. The animation, controls, rendering, desktop overlays and audio run in Rust with GTK 4, Cairo, smithay-client-toolkit and x11rb. The Qt adapter in `kwin/` exposes pointer position, button, scroll and busy states over the local session bus. It manages cursor visibility in the compositor and suspends for screen locking. It restores the arrow if Kotya disconnects or stops renewing its 1.6-second timeout. Closing normally unloads the script. Its files live under `$XDG_RUNTIME_DIR/kotya`. No global cursor theme, input-device permissions or permanent KWin settings change.
 
-## Build and check
+## Build and check on Linux
 
 Use a current Rust toolchain with Cargo, a linker, pkg-config, GTK 4.10+, GLib 2.80+, Cairo and libpulse. The default Plasma build also needs CMake 3.22+, a C++ compiler, Qt 6, KWin 6 development files and its KDE Frameworks dependencies. On Arch the main packages are `base-devel`, `gtk4`, `libpulse`, `cmake`, `extra-cmake-modules`, `qt6-base`, `qt6-declarative` and `kwin`.
 
@@ -100,6 +113,17 @@ For the optional desktop tests, build the default release first. Both tests crea
 ./tests/desktop.sh x11
 ./tests/desktop.sh plasma
 ```
+
+## Build the portable Windows ZIP from Linux
+
+Use Rust with the GNU Windows target, MinGW-w64 GCC and windres, pkg-config, Python 3.9+, curl, bsdtar, GNU objdump, glib-compile-schemas and zip. The packaging script downloads the MSYS2 packages listed in `tools/windows-gtk.lock`, verifies their hashes, checks the DLL dependencies and includes the licenses and source locations.
+
+```sh
+rustup target add x86_64-pc-windows-gnu
+./tools/package-windows.sh
+```
+
+The archive appears in `out/`. On a disposable Windows desktop, run `pwsh -File tests/windows.ps1 -Exe .\path\to\kotya.exe` to check start, pause, resume, preview and quit. The manual **Test portable Windows release** workflow runs the same checks on a GitHub release asset after verifying its SHA-256.
 
 ## Credits
 

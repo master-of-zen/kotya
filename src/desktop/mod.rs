@@ -1,16 +1,28 @@
-#[cfg(feature = "plasma")]
+#[cfg(all(target_os = "linux", feature = "plasma"))]
 mod plasma;
+#[cfg(windows)]
+mod windows;
+#[cfg(target_os = "linux")]
 mod x11;
 use crate::{art, motion::*};
 use anyhow::Result;
 
 pub trait Desktop {
     fn name(&self) -> &'static str;
+    fn supports_replacement(&self) -> bool {
+        true
+    }
     fn poll(&mut self, track: &mut Track, s: &Settings, now: f64) -> Result<bool>;
     fn show(&mut self, track: &Track, pose: Pose, s: &Settings) -> Result<()>;
     fn hide(&mut self) -> Result<()>;
 }
 
+#[cfg(windows)]
+pub fn open() -> Result<Box<dyn Desktop>> {
+    Ok(Box::new(windows::Windows::new()?))
+}
+
+#[cfg(target_os = "linux")]
 pub fn open() -> Result<Box<dyn Desktop>> {
     if std::env::var_os("WAYLAND_DISPLAY").is_some()
         || std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland")

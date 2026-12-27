@@ -1,13 +1,18 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod art;
 mod desktop;
 mod motion;
 mod settings;
+#[cfg_attr(windows, path = "sound_windows.rs")]
 mod sound;
+#[cfg_attr(windows, path = "tray_windows.rs")]
 mod tray;
 mod ui;
 
 use crate::{motion::*, tray::Command};
 use gtk::{gio, glib, prelude::*};
+#[cfg(target_os = "linux")]
 use ksni::blocking::TrayMethods;
 use std::{
     cell::RefCell,
@@ -25,7 +30,7 @@ struct Runtime {
     model: ui::Shared,
     overlay: Option<Box<dyn desktop::Desktop>>,
     track: Track,
-    tray: Option<ksni::blocking::Handle<tray::Menu>>,
+    tray: Option<tray::Handle>,
     rx: mpsc::Receiver<Command>,
     volume: Arc<AtomicBool>,
     preview: bool,
@@ -39,13 +44,14 @@ impl Runtime {
     fn start(app: &gtk::Application, preview: bool) -> Self {
         let settings = Settings::load();
         let model = ui::Model::new(settings);
-        let view = ui::View::build(app, &model);
+
         let overlay = if preview {
             None
         } else {
             match desktop::open() {
                 Ok(driver) => {
                     model.borrow_mut().backend = driver.name().into();
+                    model.borrow_mut().can_replace = driver.supports_replacement();
                     Some(driver)
                 }
                 Err(e) => {
@@ -55,13 +61,19 @@ impl Runtime {
                 }
             }
         };
+        let view = ui::View::build(app, &model);
         let (tx, rx) = mpsc::channel();
-        let tray = if overlay.is_some() {
-            (tray::Menu { settings, tx }).spawn().ok()
-        } else {
-            None
-        };
-        view.window.set_hide_on_close(tray.is_some());
+        #[cfg(target_os = "linux")]
+        let tray = overlay
+            .as_ref()
+            .and_then(|_| (tray::Menu { settings, tx }).spawn().ok());
+        #[cfg(target_os = "linux")]
+        let has_tray = tray.is_some();
+        #[cfg(windows)]
+        let tray = (tray::Menu { settings, tx }).spawn(preview).ok();
+        #[cfg(windows)]
+        let has_tray = tray.as_ref().is_some_and(|t| t.has_icon);
+        view.window.set_hide_on_close(overlay.is_some() && has_tray);
         let volume = if overlay.is_some() {
             sound::watch_volume()
         } else {
@@ -114,6 +126,11 @@ impl Runtime {
         let marker_moved = settings.replace && self.track.input.point != old_point;
         if marker_moved || now - self.last_paint >= 0.06 || !self.track.resting(now) {
             overlay.show(&self.track, pose, settings)?;
+            if !overlay.supports_replacement() && self.model.borrow().can_replace {
+                let mut model = self.model.borrow_mut();
+                model.can_replace = false;
+                model.backend = overlay.name().into();
+            }
             self.last_paint = now;
         }
         Ok(())
@@ -123,6 +140,24 @@ impl Runtime {
             match cmd {
                 Command::Show => self.view.window.present(),
                 Command::Toggle => self.view.pause.set_active(!self.view.pause.is_active()),
+                #[cfg(windows)]
+                Command::Pause => self.view.pause.set_active(true),
+                #[cfg(windows)]
+                Command::Resume => self.view.pause.set_active(false),
+                #[cfg(windows)]
+                Command::Menu => {
+                    // The native menu runs its own loop, blocking the marker
+                    // animation. Give the pointer back until the menu closes.
+                    if let Some(desktop) = &mut self.overlay
+                        && desktop.hide().is_err()
+                    {
+                        continue;
+                    }
+                    if let Some(tray) = &self.tray {
+                        tray.popup();
+                    }
+                    self.last_paint = -1.;
+                }
                 Command::Sound => self.view.sound.set_active(!self.view.sound.is_active()),
                 Command::Quit => app.quit(),
             }
@@ -149,6 +184,7 @@ impl Runtime {
         if inside {
             cfg.enabled = false;
         }
+        cfg.replace &= self.model.borrow().can_replace;
         let change = self.volume.swap(false, Ordering::Relaxed);
         let reaction = trigger.or_else(|| {
             (change && cfg.enabled && now - self.last_sound > 0.7).then_some(Action::Meow)
@@ -176,6 +212,10 @@ impl Runtime {
             self.view.refresh(&self.model);
             self.last_ui = now;
         }
+        #[cfg(windows)]
+        if let Some(tray) = &self.tray {
+            tray.set_status(&self.status());
+        }
     }
     fn status(&self) -> String {
         let m = self.model.borrow();
@@ -190,7 +230,7 @@ impl Runtime {
             "Playground"
         } else if !self.track.ready {
             "Starting"
-        } else if m.settings.replace {
+        } else if m.settings.replace && m.can_replace {
             "Cat cursor"
         } else {
             "Companion"
@@ -207,7 +247,7 @@ impl Runtime {
             m.settings.movement.name(),
             m.settings.coat.name(),
             m.settings.face.name(),
-            if m.settings.replace {
+            if m.settings.replace && (m.can_replace || m.in_stage) {
                 m.settings.cursor_style.name()
             } else {
                 "System"
@@ -219,9 +259,13 @@ impl Runtime {
 
 fn main() -> glib::ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    #[cfg(windows)]
+    if !args.is_empty() {
+        tray::attach_console();
+    }
     if args.iter().any(|v| v == "-h" || v == "--help") {
         println!(
-            "Kotya — animated Linux cat cursor\n\n  kotya                 Start or show settings\n  kotya --tray          Start in the tray if available\n  kotya --preview       Playground only, no desktop integration\n  kotya --pause         Restore the normal cursor\n  kotya --resume        Enable the cat\n  kotya --toggle        Toggle the cat\n  kotya --status        Show current mode and animation\n  kotya --quit          Stop Kotya and restore the pointer"
+            "Kotya — animated cat cursor\n\n  kotya                 Start or show settings\n  kotya --tray          Start in the tray if available\n  kotya --preview       Playground only, no desktop integration\n  kotya --pause         Restore the normal cursor\n  kotya --resume        Enable the cat\n  kotya --toggle        Toggle the cat\n  kotya --status        Show current mode and animation\n  kotya --quit          Stop Kotya and restore the pointer"
         );
         return glib::ExitCode::SUCCESS;
     }
@@ -235,6 +279,19 @@ fn main() -> glib::ExitCode {
         return glib::ExitCode::FAILURE;
     }
     let preview = args.iter().any(|v| v == "--preview");
+    #[cfg(windows)]
+    match tray::forward(&args) {
+        Ok(true) => return glib::ExitCode::SUCCESS,
+        Ok(false) => {
+            // The canvas uses Cairo already. This also works on remote
+            // desktops that cannot present a hardware-accelerated surface.
+            let _ = glib::setenv("GSK_RENDERER", "cairo", false);
+        }
+        Err(e) => {
+            eprintln!("Kotya: {e:#}");
+            return glib::ExitCode::FAILURE;
+        }
+    }
     glib::set_application_name("Kotya");
     let app = gtk::Application::builder()
         .application_id(if preview {
@@ -297,7 +354,7 @@ fn main() -> glib::ExitCode {
         } else if !has("--tray") {
             rt.view.window.present();
         }
-        if rt.tray.is_none() && !rt.view.window.is_visible() {
+        if !rt.view.window.hides_on_close() && !rt.view.window.is_visible() {
             rt.view.window.present();
         }
         glib::ExitCode::SUCCESS

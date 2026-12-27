@@ -30,6 +30,7 @@ pub struct Model {
     bones: bool,
     last: f64,
     pub backend: String,
+    pub can_replace: bool,
     pub fault: Option<String>,
     pub current: Action,
 }
@@ -52,6 +53,7 @@ impl Model {
             bones: false,
             last: 0.,
             backend: String::from("Preview"),
+            can_replace: true,
             fault: None,
             current: Action::Idle,
         }))
@@ -228,15 +230,17 @@ impl View {
         }
         let preview = m.backend == "Preview" && !failed;
         self.pause.set_visible(!preview && !failed);
-        let status = if preview {
-            String::from("●  Preview")
+        let state = if preview {
+            "Preview"
         } else if failed {
-            String::from("●  Preview only")
+            "Preview only"
         } else if !enabled {
-            "●  Paused".into()
+            "Paused"
         } else {
-            format!("●  {}", m.backend)
+            m.backend.as_str()
         };
+        let dot = if cfg!(windows) { "•" } else { "●" };
+        let status = format!("{dot}  {state}");
         if self.status.text() != status {
             self.status.set_text(&status);
             self.status
@@ -248,6 +252,8 @@ impl View {
         }
         let message = m.fault.as_deref().unwrap_or(if preview {
             "The desktop pointer stays unchanged."
+        } else if enabled && m.settings.replace && !m.can_replace {
+            "Using the system pointer. Custom styles work in the playground."
         } else if enabled && m.settings.replace {
             match m.settings.cursor_style {
                 CursorStyle::Dot => "The gold dot marks your click.",

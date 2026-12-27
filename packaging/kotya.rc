@@ -1,0 +1,26 @@
+#define STRINGIFY(x) #x
+#define STRING(x) STRINGIFY(x)
+1 ICON "packaging/kotya.ico"
+1 24 "packaging/kotya.manifest"
+1 VERSIONINFO
+FILEVERSION KOTYA_VERSION
+PRODUCTVERSION KOTYA_VERSION
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "Kotya desktop cat"
+      VALUE "FileVersion", STRING(KOTYA_VERSION_STR)
+      VALUE "OriginalFilename", "kotya.exe"
+      VALUE "ProductName", "Kotya"
+      VALUE "ProductVersion", STRING(KOTYA_VERSION_STR)
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

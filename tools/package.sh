@@ -2,7 +2,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 cargo build --locked --release
-dir="out/kotya-linux-$(uname -m)"
+version=$(awk -F '"' '/^version = / {print $2; exit}' Cargo.toml)
+dir="out/kotya-$version-linux-$(uname -m)"
 mkdir -p "$dir"
 install -m755 target/release/kotya packaging/install.sh "$dir"
 install -m644 packaging/org.kotya.Cursor.* LICENSE README.md "$dir"

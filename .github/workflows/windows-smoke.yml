@@ -1,0 +1,46 @@
+name: Test portable Windows release
+
+on:
+  workflow_dispatch:
+    inputs:
+      asset:
+        description: GitHub release asset ID for the Windows ZIP
+        required: true
+        type: string
+      sha256:
+        description: SHA-256 of the locally verified ZIP
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download and verify the release archive
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSET_ID: ${{ inputs.asset }}
+          EXPECTED_HASH: ${{ inputs.sha256 }}
+        run: |
+          if ($env:ASSET_ID -notmatch '^[0-9]+$') { throw 'Invalid asset ID' }
+          $uri = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/releases/assets/$env:ASSET_ID"
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' }
+          Invoke-WebRequest -Uri $uri -Headers $headers -OutFile kotya.zip
+          if ((Get-FileHash kotya.zip -Algorithm SHA256).Hash -ne $env:EXPECTED_HASH) {
+            throw 'Release checksum mismatch'
+          }
+      - name: Run the extracted app and check both instances
+        shell: pwsh
+        run: |
+          Expand-Archive kotya.zip -DestinationPath 'Portable app'
+          $files = @(Get-ChildItem 'Portable app/*/kotya.exe')
+          if ($files.Count -ne 1) { throw 'Expected a single kotya.exe' }
+          ./tests/windows.ps1 -Exe $files[0].FullName

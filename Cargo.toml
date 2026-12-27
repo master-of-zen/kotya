@@ -1,9 +1,9 @@
 [package]
 name = "kotya"
-version = "0.0.14"
+version = "0.0.15"
 edition = "2024"
 license = "GPL-3.0-or-later"
-description = "An animated Linux cat cursor for Plasma Wayland and X11"
+description = "An animated cat cursor for Linux and Windows"
 
 [features]
 default = ["plasma"]
@@ -13,14 +13,27 @@ plasma = ["dep:sctk", "dep:wayland-client"]
 anyhow = "1"
 gtk = { package = "gtk4", version = "0.10", features = ["v4_10","gio_v2_80"] }
 cairo-rs = { version = "0.21", features = ["png"] }
-ksni = { version = "0.3.5", features = ["blocking"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "0.3.5", features = ["blocking"] }
 x11rb = { version = "0.13", features = ["xfixes","shape","xinput","render"] }
 sctk = { package = "smithay-client-toolkit", version = "0.20", default-features = false, optional = true }
 wayland-client = { version = "0.31", optional = true }
 libpulse-binding = "2.30"
 libpulse-simple-binding = "2.29"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader",
+    "Win32_UI_HiDpi", "Win32_UI_Input", "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_System_Threading",
+    "Win32_Security", "Win32_System_Console",
+] }
+windows = { version = "0.62.2", features = [
+    "Win32_Media_Audio_Endpoints", "Win32_System_Com_StructuredStorage", "Win32_System_Variant",
+] }
 
 [profile.dev]
 debug = 0
